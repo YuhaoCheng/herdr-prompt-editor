@@ -1,0 +1,11 @@
+ ▐▛███▛█   Claude Code v2.1.303
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/pe-test/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ short pasted 中文测试 line
+  second pasted line
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_CODE_FORCE_SESSION_PE…
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                           ctrl+g to edit in Vim

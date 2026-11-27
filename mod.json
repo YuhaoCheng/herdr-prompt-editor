@@ -1,0 +1,1 @@
+{ "place": "none", "title": "Prompt editor", "focusable": true, "overlay": { "kind": "window", "key": "prompt-editor", "frame": "none" } }

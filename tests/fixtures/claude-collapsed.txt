@@ -1,0 +1,10 @@
+ ▐▛███▛█   Claude Code v2.1.303
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/pe-test/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ before paste [Pasted text #1 +309 lines] after paste
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_CODE_FORCE_SESSION_PE…
+  paste again to expand

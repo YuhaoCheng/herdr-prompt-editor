@@ -1,0 +1,17 @@
+ ▐▛███▛█   Claude Code v2.1.303
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/pe-test/work
+
+
+❯ Use the Bash tool to run: for i in $(seq 1 25); do echo tick $i; sleep 1; done ; then reply DONE
+
+● Bash(for i in $(seq 1 25); do echo tick $i; sleep 1; done)
+  ⎿  Waiting…
+
+✶ Effecting… (7s · ↓ 33 tokens)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ queued while working
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_CODE_FORCE_SESSION_PE…
+  ⏵⏵ auto mode on (shift+tab to cycle)

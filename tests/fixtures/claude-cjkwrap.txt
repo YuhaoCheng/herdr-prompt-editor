@@ -1,0 +1,11 @@
+ ▐▛███▛█   Claude Code v2.1.303
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/pe-test/work
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 这是一段很长的中文测试文本用来观察终端里的自动折行行为这是一段很长的中文测试文本用来观察终端里的自动折行行为这是一段
+  很长的中文测试文本用来观察终端里的自动折行行为
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_CODE_FORCE_SESSION_PE…
+  ⏵⏵ auto mode on (shift+tab to cycle)                                                    Ctrl+Y to paste deleted text
