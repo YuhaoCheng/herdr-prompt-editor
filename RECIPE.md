@@ -8,20 +8,23 @@
 
 ## Installation
 
-安装脚本不在本仓库里，在 agent-home 仓库的 `installing-herdr-prompt-editor` skill 里。在运行 Herdr App 窗口的那台 Mac 上执行：
+安装 skill 就在本仓库的 `.claude/skills/installing-herdr-prompt-editor/` 里，在运行 Herdr App 窗口的那台 Mac 上执行：
 
 ```sh
 git clone https://github.com/YuhaoCheng/herdr-prompt-editor ~/herdr-prompt-editor
-bash <skill 目录>/scripts/install.sh            # ⌘⇧E 被占用时以退出码 3 结束，keys.json 不改
-bash <skill 目录>/scripts/install.sh --force    # 确认替换原来的 ⌘⇧E 绑定
+cd ~/herdr-prompt-editor
+bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh            # ⌘⇧E 被占用时以退出码 3 结束，keys.json 不改
+bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force    # 确认替换原来的 ⌘⇧E 绑定
 ```
 
-脚本默认从 `~/herdr-prompt-editor` 读源码，放在别处就设 `PROMPT_EDITOR_SRC`。它做三件事：
+在本仓库里打开 Claude Code 时，这个 skill 会自动加载，直接说「装 prompt editor」也行。用法、退出码和卸载见 skill 的 `SKILL.md`。
+
+脚本装的是它所在仓库里的 mod，不用另外指定源码位置；要装别处的 checkout 就设 `PROMPT_EDITOR_SRC`。它做三件事：
 1. 把 `main.js`、`mod.json` 拷到 `~/.config/herdr-app/mods/prompt-editor/`，已有旧版本时先备份。
 2. 跑 `herdr-app check`，不通过就回滚。
 3. 在 `keys.json` 的 global 段加一行 `"cmd-shift-e": "mod.open:prompt-editor"`。
 
-手动安装就是这三步自己做。本文件、`preview.png`、`CHANGELOG.md`、`compatibility.md`、`tests/` 都不用拷。
+手动安装就是这三步自己做。本文件、`preview.png`、`CHANGELOG.md`、`compatibility.md`、`tests/`、`.claude/` 都不用拷。
 
 ## Usage
 

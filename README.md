@@ -4,7 +4,7 @@ Herdr App 的 Warp 风格 Prompt 编辑器 mod：⌘⇧E 打开原生多行编�
 
 ![Prompt Editor](preview.png)
 
-- **安装、用法、实现说明**：[RECIPE.md](RECIPE.md)
+- **安装、用法、实现说明**：[RECIPE.md](RECIPE.md)。安装 skill 在 [.claude/skills/installing-herdr-prompt-editor/](.claude/skills/installing-herdr-prompt-editor/SKILL.md)。
 - **版本变化**：[CHANGELOG.md](CHANGELOG.md)
 - **依赖的 Herdr 接口与实测结果**：[compatibility.md](compatibility.md)
 - **测试**：`node --test tests/prompt-editor.test.mjs`（Node 22），用 `tests/fake-host.mjs` 模拟 Herdr 宿主，跑真实的 `main.js`。
