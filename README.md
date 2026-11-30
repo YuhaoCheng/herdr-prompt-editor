@@ -1,6 +1,4 @@
-# Herdr Prompt Editor
-
-<img src="icon.png" alt="Herdr Prompt Editor 图标" width="128">
+# <img src="icon.png" alt="图标" width="40" align="absmiddle"> Herdr Prompt Editor
 
 Herdr App 的 Warp 风格 Prompt 编辑器 mod。在原生多行编辑器里写好 Prompt，按 ⌘↩ 发给打开时锁定的那个 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。
 
