@@ -97,6 +97,7 @@
 - Mac 上 Claude Code 的灰色建议显示时，终端光标是不是同样停在行首（列 2）。不是的话：建议又会被导入；或者发送时被当成删不掉的真文字而拒发。
 - ⌘T、Shift+Tab 在 Mac 上会不会和 Herdr 或系统快捷键冲突。沙箱里 Herdr 的默认快捷键没有 ⌘T（新建 tab 是 ctrl-shift-t）。
 - Mac 输入法组词时按 Tab，组词保护（`value()` 和最后一次 change 不一致）是否同样有效。
+- macOS 上有的截图工具往剪贴板里放的是图片文件的路径（用户实测：`/private/tmp/.tempData_V2/.new_Clipboard/Clipboard_Screenshot_….png`），⌘V 贴进来的是文字，不触发 `paste_other`。v0.5.1 起按「一次贴进来的只是图片路径」识别。
 - macOS 上读剪贴板图片（`osascript` 的 `the clipboard as «class PNGf»`）：截图、浏览器「复制图片」应该都行；Finder 里复制的图片文件，剪贴板里同时有文件名文字，⌘V 会贴进文件名而不是图片，这种要用拖入或「添加图片」。
 - macOS 上 ⌘V 粘贴图片是否同样触发 `paste_other`；拖入（`on_drop`）在编辑区上是否收得到；`choose file` 对话框能否弹到前台。
 - Mac 上的 `hc` 支不支持 `read`、`keys`、`put` 子命令。不支持的话，发给 Claude Code 时会报「读不到终端屏幕」并拒发。

@@ -1,6 +1,6 @@
 /**
  * Herdr Prompt Editor
- * Version: 0.5.0
+ * Version: 0.5.1
  * Created by: Cheng Rovio
  */
 // Prompt 编辑器：⌘⇧E 打开，⌘↩ 发给打开时锁定的那个 Agent，Enter 换行，Esc 关闭（保留草稿）。
@@ -91,6 +91,28 @@ const LINUX_CLIP = 'xclip -selection clipboard -t image/png -o > "$1" 2>/dev/nul
 const MAC_PICK = ["tell me to activate", "set picked to choose file of type {\"public.image\"} with prompt \"选择要发给 Agent 的图片\" with multiple selections allowed",
   "set out to \"\"", "repeat with f in picked", "set out to out & POSIX path of f & linefeed", "end repeat", "return out"];
 const osa = (lines) => lines.flatMap((l) => ["-e", l]);
+
+// 粘贴进来的整段只是一个或几个图片文件的路径（每行一个；可以是 file:// 地址、带引号、空格用 \ 转义）就返回这些路径，否则 null。
+// macOS 上有的截图工具往剪贴板里放的是图片文件的路径而不是图片本身，⌘V 只会贴进一串路径文字。
+function imagePaths(chunk) {
+  const lines = chunk.trim().split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const paths = lines.map((l) => {
+    let p = l.replace(/^(['"])(.*)\1$/, "$2");
+    if (p.startsWith("file://")) { try { p = decodeURIComponent(p.slice(7)); } catch { return null; } }
+    p = p.replace(/\\ /g, " ");
+    return p.startsWith("/") && IMG_EXT.test(p) ? p : null;
+  });
+  return lines.length && paths.every(Boolean) ? paths : null;
+}
+
+// 这次 change 插进来的那一段：比较前后两次的内容，去掉相同的开头和结尾
+function inserted(before, now) {
+  let a = 0;
+  while (a < before.length && a < now.length && before[a] === now[a]) a++;
+  let z = 0;
+  while (z < before.length - a && z < now.length - a && before[before.length - 1 - z] === now[now.length - 1 - z]) z++;
+  return { at: a, text: now.slice(a, now.length - z) };
+}
 
 // 输入框下面那条线之后的模式行（实测见 compatibility.md）：
 // "⏵⏵ auto mode on (shift+tab to cycle)"、"⏸ manual mode on · ? for shortcuts"、"⏵⏵ accept edits on (shift+tab to cycle)"。
@@ -309,7 +331,12 @@ export default class PromptEditor extends View {
     // 最后一次 change 时的内容。value() 和它不一样，说明输入法预编辑的字还没上屏。
     this.synced = draft;
     this.ed.on("change", (_e, cx) => {
+      const before = this.synced;
       this.synced = this.ed.value();
+      // 一次贴进来的只是图片文件的路径：换成图片（打字是一个字一个字进来的，不会触发）
+      const chunk = inserted(before, this.synced);
+      const paths = chunk.text.length > 1 && imagePaths(chunk.text);
+      if (paths) cx.spawn(async (cx) => this.pastePaths(paths, chunk, cx));
       this.saveTask?.cancel();
       this.saveTask = cx.timer.after(300, () => this.saveDraft());
       cx.notify();
@@ -428,12 +455,16 @@ export default class PromptEditor extends View {
   }
 
   // 在光标处插入 [图片 #N]，登记 N → 本地副本，和草稿一起存
-  insertImage(path, cx) {
+  registerImage(path) {
     const d = this.data();
     d.images ??= {};
     const n = Math.max(0, ...Object.keys(d.images).map(Number)) + 1;
     d.images[n] = path;
-    const mark = `[图片 #${n}]`;
+    return n;
+  }
+
+  insertImage(path, cx) {
+    const mark = `[图片 #${this.registerImage(path)}]`;
     if (this.ed.replace) this.ed.replace(mark);
     else { const cur = this.ed.value(); this.setText(cur ? `${cur} ${mark}` : mark); }   // 0.1.11 没有选区接口：追加到末尾
     cx.notify();
@@ -449,6 +480,29 @@ export default class PromptEditor extends View {
     if (this.closed) return ok && exec("rm", ["-f", "--", dest]).catch(() => {});
     if (!ok) return this.say("warn", mac ? "剪贴板里没有能读出来的图片。" : "剪贴板里没有能读出来的图片（Linux 上要装 xclip 或 wl-paste）。", cx);
     this.insertImage(dest, cx);
+  }
+
+  // 贴进来的是图片文件的路径：各拷一份到 images/，再把那段路径换成标记。
+  // 有一个拷不过来（这台电脑上没有这个文件，例如远程机器上的路径）就整段当普通文字留着。
+  async pastePaths(paths, chunk, cx) {
+    await exec("mkdir", ["-p", imgDir()]).catch(() => {});
+    const copies = [];
+    const drop = () => copies.length && exec("rm", ["-f", "--", ...copies]).catch(() => {});
+    for (const src of paths) {
+      const dest = `${imgDir()}/${newId()}${IMG_EXT.exec(src)[0].toLowerCase()}`;
+      const r = await exec("cp", ["--", src, dest]).catch(() => ({ code: 1 }));
+      if (r.code !== 0) return drop();
+      copies.push(dest);
+    }
+    const v = this.closed ? null : this.ed.value();
+    // 贴完之后编辑器又改过、那段路径已经不在原处：不动正文
+    if (v?.slice(chunk.at, chunk.at + chunk.text.length) !== chunk.text) return drop();
+    const [lead] = /^\s*/.exec(chunk.text), [trail] = /\s*$/.exec(chunk.text);
+    const marks = lead + copies.map((p) => `[图片 #${this.registerImage(p)}]`).join(" ") + trail;
+    const range = { start: chunk.at, end: chunk.at + chunk.text.length };
+    if (this.ed.replace && this.ed.set_selected_range) { this.ed.set_selected_range(range); this.ed.replace(marks); }
+    else this.setText(v.slice(0, range.start) + marks + v.slice(range.end));
+    cx.notify();
   }
 
   // 拖进来的、选中的文件：只收图片，各拷一份到 images/ 再插入标记

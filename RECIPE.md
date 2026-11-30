@@ -1,7 +1,7 @@
 # Prompt Editor
 
 **Created by:** Cheng Rovio
-**Version:** 0.5.0
+**Version:** 0.5.1
 **Description:** 适用于 Herdr App 的 Warp 风格 Prompt 编辑器：在原生多行编辑器里写好 Prompt，用 ⌘↩ 发给打开时锁定的那个 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。
 
 ![Prompt Editor](preview.png)
@@ -54,6 +54,7 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
   - 模板对所有 Agent、浮窗和 Composer 通用，存在 `_settings.json` 里，「清空全部历史」不会动它。
 - **图片**：
   - 三种加法：⌘V 粘贴剪贴板里的图片（截图、浏览器里「复制图片」）；把图片文件拖进编辑区；标题栏「添加图片」选文件（可多选）。只收 png、jpg、gif、webp。
+  - 有的截图工具往剪贴板里放的是图片文件的路径，⌘V 只会贴进一串路径文字。一次贴进来的内容只是本机图片文件的路径（每行一个，`file://` 地址、带引号、空格用 `\ ` 转义的都认）时，会自动换成图片。路径和别的字混在一起、只有文件名、这台电脑上没有这个文件（比如远程机器上的路径）时，原样当文字留着。
   - 加进来的图在光标处变成 `[图片 #N]` 标记，编辑区上方显示缩略图。删掉标记，那张图就不发。
   - 发送时每张图先传到 Agent 所在的机器（本地或远程都行），标记换成图片在那台机器上的路径。Claude Code 会把路径当成图片附件直接看，其他 Agent 能按路径读文件。
   - 图片先拷一份到 `~/.config/herdr-app/data/prompt-editor/images/`，发送成功后删掉；没发出去就一直留着，草稿关掉重开也还在。

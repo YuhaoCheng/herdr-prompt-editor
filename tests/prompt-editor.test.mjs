@@ -703,7 +703,7 @@ test("署名：main.js 文件头和 RECIPE.md 的创建人、版本一致", () =
   const creator = head.match(/Created by: (.+)/)?.[1].trim();
   const version = head.match(/Version: (\S+)/)?.[1];
   assert.equal(creator, "Cheng Rovio");
-  assert.equal(version, "0.5.0");
+  assert.equal(version, "0.5.1");
   assert.match(recipe, new RegExp(`\\*\\*Created by:\\*\\* ${creator}\\s*$`, "m"));
   assert.match(recipe, new RegExp(`\\*\\*Version:\\*\\* ${version.replaceAll(".", "\\.")}\\s*$`, "m"));
   assert.match(read("CHANGELOG.md"), new RegExp(`## ${version.replaceAll(".", "\\.")}`));
@@ -1799,4 +1799,42 @@ test("粘贴图片时窗口已经关了：读出来的文件删掉，不留孤�
   release(); await host.settle();
   const dest = execs("sh")[0][1][3];
   assert.ok(execs("rm").some(([, a]) => a.includes(dest)));
+});
+
+// ---------- v0.5.1：剪贴板里是图片文件的路径 ----------
+test("粘贴的只是本机图片文件的路径（macOS 有的截图工具这样放剪贴板）：当作粘贴了这张图", async () => {
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("看这个 ");
+  ui.ed().type("/private/tmp/.tempData_V2/.new_Clipboard/Clipboard_Screenshot_1796031727.png\n"); await host.settle();
+  assert.equal(ui.ed().value(), "看这个 [图片 #1]\n");
+  const [, args] = execs("cp")[0];
+  assert.deepEqual(args.slice(0, 2), ["--", "/private/tmp/.tempData_V2/.new_Clipboard/Clipboard_Screenshot_1796031727.png"]);
+  assert.ok(args[2].startsWith(IMGDIR) && args[2].endsWith(".png"));
+  assert.equal(thumbs(ui).length, 1);
+});
+
+test("粘贴多行路径、file:// 地址、带引号或转义空格的路径：每张都变成图片", async () => {
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("file:///Users/me/Desktop/Screen%20Shot%201.png\n'/Users/me/a b.JPG'\n/Users/me/c\\ d.webp"); await host.settle();
+  assert.equal(ui.ed().value(), "[图片 #1] [图片 #2] [图片 #3]");
+  assert.deepEqual(execs("cp").map(([, a]) => a[1]), ["/Users/me/Desktop/Screen Shot 1.png", "/Users/me/a b.JPG", "/Users/me/c d.webp"]);
+});
+
+test("这台电脑上没有这个文件（例如远程机器上的路径）：原样留着当文字，不提示", async () => {
+  host.execFn = (cmd) => (cmd === "cp" ? { code: 1, stdout: "", stderr: "No such file or directory" } : undefined);
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("/home/me/remote.png"); await host.settle();
+  assert.equal(ui.ed().value(), "/home/me/remote.png");
+  assert.doesNotMatch(ui.text(), /拷不过来/);
+});
+
+test("不转换的情况：一个字一个字打出来的路径、句子里夹着的路径、不是图片的路径", async () => {
+  const ui = await mount(await load(), { overlay: "ov" });
+  for (const ch of "/x/typed.png") ui.ed().type(ch);
+  ui.ed().type(" 看 /x/in-sentence.png 这张");
+  ui.ed().type("\n/x/notes.txt");
+  ui.ed().type("\nScreenshot 1.png");            // Finder 里复制文件，贴进来的只有文件名
+  ui.ed().type("\n/x/a.png\n说明文字"); await host.settle();   // 路径和别的字混在一起
+  assert.equal(ui.ed().value(), "/x/typed.png 看 /x/in-sentence.png 这张\n/x/notes.txt\nScreenshot 1.png\n/x/a.png\n说明文字");
+  assert.equal(execs("cp").length, 0);
 });

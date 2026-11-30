@@ -5,7 +5,7 @@ description: 在 Mac 上安装、更新或重装 Herdr App 的 prompt-editor mod
 
 # 安装 Herdr Prompt Editor
 
-mod 的源码、文档和 node 测试在仓库 https://github.com/YuhaoCheng/herdr-prompt-editor。当前版本 **v0.5.0**，写在 `main.js` 文件头的 `Version:`。功能、用法和实现说明见仓库里的 `RECIPE.md`，版本变化见 `CHANGELOG.md`，依赖的 Herdr 接口实测见 `compatibility.md`。本 skill 只负责安装。
+mod 的源码、文档和 node 测试在仓库 https://github.com/YuhaoCheng/herdr-prompt-editor。当前版本 **v0.5.1**，写在 `main.js` 文件头的 `Version:`。功能、用法和实现说明见仓库里的 `RECIPE.md`，版本变化见 `CHANGELOG.md`，依赖的 Herdr 接口实测见 `compatibility.md`。本 skill 只负责安装。
 
 本 skill 有两份，内容相同，改了要两边同步：
 - 仓库里的 `.claude/skills/installing-herdr-prompt-editor/`：在仓库里运行时直接装所在仓库的 mod。
