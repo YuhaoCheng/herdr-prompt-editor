@@ -24,7 +24,7 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
 2. 跑 `herdr-app check`，不通过就回滚。
 3. 在 `keys.json` 的 global 段加一行 `"cmd-shift-e": "mod.open:prompt-editor"`。
 
-手动安装就是这三步自己做。本文件、`preview.png`、`CHANGELOG.md`、`compatibility.md`、`tests/`、`.claude/` 都不用拷。
+手动安装就是这三步自己做。本文件、`preview.png`、`icon.png`、`CHANGELOG.md`、`compatibility.md`、`tests/`、`.claude/` 都不用拷。
 
 ## Usage
 

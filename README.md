@@ -1,5 +1,7 @@
 # Herdr Prompt Editor
 
+<img src="icon.png" alt="Herdr Prompt Editor 图标" width="128">
+
 Herdr App 的 Warp 风格 Prompt 编辑器 mod。在原生多行编辑器里写好 Prompt，按 ⌘↩ 发给打开时锁定的那个 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。
 
 ![Prompt Editor](preview.png)
@@ -53,4 +55,4 @@ bash ~/herdr-prompt-editor/.claude/skills/installing-herdr-prompt-editor/scripts
 
 mod 本身只有 `main.js` 和 `mod.json` 两个文件。
 
-Created by Cheng Rovio.
+Created by Cheng Rovio. 图标 `icon.png` 由 ChatGPT 生成。
