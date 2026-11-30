@@ -9,6 +9,8 @@ SKILL=$(cd "$(dirname "$0")/.." && pwd)
 REPO=$(cd "$SKILL/../../.." && pwd)
 [ -f "$REPO/main.js" ] && [ -f "$REPO/mod.json" ] || REPO=$HOME/herdr-prompt-editor
 REPO=${PROMPT_EDITOR_SRC:-$REPO}
+# 新版本号取自源码的 JSDoc 头，mod 升级时这个测试不用跟着改
+NEWV=$(sed -n 's|^ \* Version: \([0-9.]*\).*|v\1|p' "$REPO/main.js" | head -1)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
@@ -62,7 +64,7 @@ check "重跑：跳过拷贝、不动 keys.json" '[[ $OUT == *"跳过拷贝"* ]]
 printf '// prompt-editor v0.1\n// 旧版本\n' > "$T/app/mods/prompt-editor/main.js"
 run
 check "升级：旧文件备份" 'grep -rqx "// 旧版本" "$T"/prompt-editor-backup.*/main.js'
-check "升级：输出新旧版本号（新版本号取自 JSDoc 头的 Version）" '[[ $OUT == *"已有 prompt-editor v0.1"* ]] && [[ $OUT == *"已安装 prompt-editor v0.4.0"* ]]'
+check "升级：输出新旧版本号（新版本号取自 JSDoc 头的 Version）" '[[ $OUT == *"已有 prompt-editor v0.1"* ]] && [[ $OUT == *"已安装 prompt-editor $NEWV"* ]]'
 check "升级：换成新版本" 'cmp -s "$REPO/main.js" "$T/app/mods/prompt-editor/main.js"'
 
 echo "// 旧版本" > "$T/app/mods/prompt-editor/main.js"

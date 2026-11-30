@@ -1,7 +1,7 @@
 # Prompt Editor
 
 **Created by:** Cheng Rovio
-**Version:** 0.4.0
+**Version:** 0.5.0
 **Description:** 适用于 Herdr App 的 Warp 风格 Prompt 编辑器：在原生多行编辑器里写好 Prompt，用 ⌘↩ 发给打开时锁定的那个 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。
 
 ![Prompt Editor](preview.png)
@@ -40,6 +40,7 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
 - **草稿**：每个终端一份，存在 `~/.config/herdr-app/data/prompt-editor/v2/`。关窗、切模式、重启 Herdr、mod 热更新后都在。
 - **终端里打了一半的内容**（只支持 Claude Code）：
   - 按 ⌘⇧E 打开时，读一次终端输入框。编辑器是空的就直接导入，卡片上有「撤销导入」；编辑器已有草稿就弹卡片，选「追加到草稿末尾 / 替换草稿 / 不要」。
+  - Claude 显示在空输入框里的灰色建议（按 Tab 采纳的那种）不会被导入。发送时也不受它影响，以编辑器里的内容为准。
   - 折叠的粘贴（`[Pasted text #N +M lines]`）取不出来，导入时去掉，卡片里会写明。
   - 发送时只发编辑器里的内容，终端输入框里原来那段会被清掉。
   - 在浮窗和 Composer 之间切换不会再导入一次。
@@ -51,6 +52,11 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
   - **Tab** 跳到下一个 `{{…}}`，最后一个之后绕回第一个。正文里没有 `{{…}}` 时 Tab 还是缩进。
   - 还有 `{{…}}` 没填就按 ⌘↩：先提醒一次，紧接着再按一次才原样发送。每次发送都会重新提醒。
   - 模板对所有 Agent、浮窗和 Composer 通用，存在 `_settings.json` 里，「清空全部历史」不会动它。
+- **图片**：
+  - 三种加法：⌘V 粘贴剪贴板里的图片（截图、浏览器里「复制图片」）；把图片文件拖进编辑区；标题栏「添加图片」选文件（可多选）。只收 png、jpg、gif、webp。
+  - 加进来的图在光标处变成 `[图片 #N]` 标记，编辑区上方显示缩略图。删掉标记，那张图就不发。
+  - 发送时每张图先传到 Agent 所在的机器（本地或远程都行），标记换成图片在那台机器上的路径。Claude Code 会把路径当成图片附件直接看，其他 Agent 能按路径读文件。
+  - 图片先拷一份到 `~/.config/herdr-app/data/prompt-editor/images/`，发送成功后删掉；没发出去就一直留着，草稿关掉重开也还在。
 - **切换模式**（只支持 Claude Code）：标题栏状态后面显示 Claude Code 当前的权限模式（如 `⏵⏵ auto mode`、`⏸ plan mode`）。在编辑器里按 **Shift+Tab**，等于在终端里按一下 Shift+Tab，切到下一个模式；草稿不动，终端里不提交任何东西。Agent 在工作时不切换，等它停下再按。其他 Agent 上 Shift+Tab 还是反缩进。
 
 ## What you see
@@ -73,6 +79,10 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
   - 终端里已经没有 Agent（退回 shell）：拒发，避免 Prompt 被当成命令执行。
 - **身份校验**：打开时记下 `created_ms + foreground.pid + app`，发送前用 `hc get` 再核对一次。进程变了就拒发，提供「重新锁定」。
 - **清空终端输入框**（Claude Code）：校验通过后用 `hc read --lines 0` 读屏，输入框不空就用 `hc keys` 成对按 `ctrl+u` `ctrl+k`（每行 2 对，另加 2 对余量），再读屏确认空了，然后用 `hc get` 再核对一次 Agent 才发送；最多两轮，清不干净就不发送、草稿保留。只按这两个键，不按 Esc、Ctrl+C、Enter。终端处于 shell 模式（输入框开头是 `!`）时一个键都不按，直接拒发。认不出输入框时不清也不导入，和 v0.2.0 一样。
+- **Claude 的输入建议**：建议是空输入框里的灰字，`hc read` 读出来和真打的字一样。
+  - 打开时：输入框有字，就借 Herdr 的选区看一眼终端光标（`terminal.select` 选中光标那一格，读完马上 `clear_selection`）。单行的字、光标停在行首（列 2）当作建议，不导入；光标在字后面当作真打的字，照常导入。看不到光标（终端没显示在界面上，或这个 Herdr 没有 `terminal.select`），或者是多行的字，就不自动导入，弹卡片问「导入 / 不要」（编辑器里已有字时「导入」是追加）。
+  - 发送时：按完清空键后，框里的字和按键前一字不差，再看一眼光标。光标在行首就是建议，直接发送，`hc send` 粘贴进去时会把建议替换掉；光标在字上说明是真打的字没删掉（例如 vim 普通模式），拒发「没能清空」；看不到光标时按建议处理。
+- **图片上传**：校验之后、清空终端输入框之前，对正文里每个登记过的 `[图片 #N]` 调一次 `hc put`，把标记换成返回的路径（含空格时加引号）。任何一张传不过去就不发送，终端一个字都没打，草稿和图片都保留。传完图再用 `hc get` 核对一次 Agent 才发送。真正发出去之后，发送记录里存的是替换后的实际文本；发送成功后只删 `images/` 里的副本。
 - **发送记录**：先写盘再调用 `hc send`。拿不准的结果（超时、关窗、热更新、返回无法解析）一律记为「待确认」。待确认产生后 65 秒内不许重发。
 - **输入法**：组词时（预编辑文字还没上屏）按 ⌘↩ 不会发送，按 Tab 不会跳占位符。
 - **切换模式**：按 Shift+Tab 后依次是：用 `hc get` 核对还是打开时那个 Agent，并且状态是 idle 或 done（working、blocked、重启过、退回 shell 都不按键）→ 读屏，确认是看得到模式行的平常输入框（开着菜单、对话框或在 shell 模式时不按键）→ `hc keys … shift+tab` → 等 150ms 再读屏，更新标题栏。发送和切换互斥：正在发送时不切换，切换途中不发送。读不出模式时标题栏不显示模式。切换途中多按的次数攒着，下一轮一起按。在终端里直接切的模式，标题栏要等下次读屏（打开编辑器、按 Shift+Tab、发送）才跟上。
@@ -84,9 +94,10 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
   - Composer 由 `pane.split {direction: "down", pane, mod: "prompt-editor", props: {mode: "composer", target, tab}}` 打开。
 - **⌘↩ 拦截**：`cx.bind_keys` 在 `PromptEditor > Input` 上下文里把 `cmd-enter`（Linux 另加 `ctrl-enter`）绑到 `prompt_editor::Send`，根元素用 `key_context("PromptEditor")` + `on_action` 接收。
 - **Tab / Shift+Tab / ⌘T**：编辑器外层 div 的 `key_context` 按状态拼成 `PeBody[ pe_fields][ pe_claude]`：正文里有 `{{…}}` 才带 `pe_fields`，目标是 Claude Code 才带 `pe_claude`。`tab` 绑在 `pe_fields > Input`，`shift-tab` 绑在 `pe_claude > Input`，条件不满足时这两个键落回编辑器自己的缩进和反缩进。`cmd-t`（Linux 另加 `ctrl-t`）绑在 `PromptEditor`。
-- **herdr 接口**：`focused` `agents` `terminals` `panes` `hc` `run`（`pane.split` `pane.close` `pane.focus` `agent.focus`）`openOverlay` `closeOverlay` `nextCommand` `readTextFile` `writeTextFile` `appHome` `theme` `window`。
+- **herdr 接口**：`focused` `agents` `terminals` `panes` `commands` `exec` `hc` `run`（`pane.split` `pane.close` `pane.focus` `agent.focus` `terminal.select` `terminal.clear_selection`）`openOverlay` `closeOverlay` `nextCommand` `readTextFile` `writeTextFile` `appHome` `theme` `window`。
+- **图片**：`EditorState.on("paste_other")` 知道粘贴的不是文字；剪贴板图片在 macOS 用 `osascript`（`the clipboard as «class PNGf»`）、Linux 用 `xclip` / `wl-paste` 读出来；拖入用元素的 `on_drop`；选文件在 macOS 用 `osascript` 的 `choose file`、Linux 用 `zenity`；缩略图用 gpui-kit 的 `image()`。脚本都是固定的，路径作为参数传入。
 - **gpui-base 组件**：`EditorState` + `Editor`、`InputState` + `Input`（历史搜索框、模板搜索框和名称框）。
-- **外部程序**：只通过 `hc get`、`hc read`、`hc keys`、`hc send` 调用 herdr-core，参数以数组传入。
+- **外部程序**：通过 `hc get`、`hc read`、`hc keys`、`hc put`、`hc send` 调用 herdr-core，参数以数组传入；另用 `mkdir`、`cp`、`rm` 管理图片副本。
 - **读输入框**：`claudeInput(screen)` 取屏幕最后两条整行 `─` 线之间的内容，首行前缀 `❯ `（shell 模式 `! `），续行缩进 2 格。软折行按「上一行宽度 + 下一行首个词宽度 > 线宽 - 2」判定。
 - **读模式**：`claudeMode(screen)` 在下面那条线之后找 `图标 小写单词 on` 这样的行。打开时读的那一次屏同时用于显示模式和导入。
 
@@ -107,6 +118,10 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
 - 有 `{{…}}` 时 Tab 不再缩进。Claude Code 目标上 Shift+Tab 不再反缩进。
 - Claude Code 的模式行文案不统一：`accept edits on` 不带 mode，`manual mode on` 后面不带 `(shift+tab to cycle)`。文案改了就认不出，标题栏不显示模式，Shift+Tab 也不按。
 - `hc keys` 会先等终端安静再按，也不拒绝 blocked。Agent 工作中按，键可能落进刚弹出的确认框，所以只在 idle / done 时按。
+- `image()` 的路径相对 Herdr 的 app 目录解析，绝对路径和 `../` 都显示不出来，所以图片要拷进 `data/prompt-editor/images/`。
+- Herdr 自己的 `feedbackPasteImage` / `feedbackPickImages` 能读剪贴板图片、选图片，但只给反馈窗口用（frame-only），普通 mod 调用会抛错。
+- 看光标时会短暂选中终端里的一格；终端里原来的选区会被清掉。
+- 判断建议靠「按键删不掉 + 光标在行首」。在没有 `terminal.select` 的 Herdr 上只剩「按键删不掉」：如果 `hc keys` 报告成功但键其实没送到，真打的字会被当成建议，和我们的文字一起提交。
 - shell 模式下状态行换成 `! for shell mode`，模式行看不到，但 Shift+Tab 仍会切换权限模式（退出 shell 模式后才看得到），所以这时不按。
 
 ## Done when
@@ -120,3 +135,5 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
 - Claude Code 终端里打了一半再按 ⌘⇧E，编辑器里出现这段；改几个字后发送，Agent 只收到编辑器里的内容，不等 60 秒。
 - 存一个带几个 `{{…}}` 的模板，⌘T 插入后第一个被选中，Tab 依次跳过去填完，发出去的内容正确。
 - Shift+Tab 连按一圈，标题栏显示的模式和终端里的一致，草稿没变。
+- Claude 显示建议时打开编辑器，建议不会被导入；写好内容发送，Agent 收到的是编辑器里的内容。
+- 粘贴一张图、配上文字发送，本地和远程的 Claude Code 都能看到这张图。

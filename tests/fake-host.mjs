@@ -23,6 +23,10 @@ export const host = {
       files: new Map(), writes: [], runs: [], overlays: [], closed: [], bindings: [], timers: [], clipboard: null,
       hc: async () => ({ code: 1, stdout: "", stderr: '{"error":{"kind":"unavailable","message":"no hc in test"}}' }),
       hcCalls: [], legacyEditor: false, noFocusEvents: false, editors: [], failWrite: null, hangWrites: 0, readdirFails: false, lsFails: false, eventCx: makeCx(),
+      // 终端光标（terminal.select at: "cursor" 选中的格子）；null：选不上（终端没显示）。默认在框里文字后面，即真打的字
+      cursor: { row: 40, col: 30 }, commands: [{ name: "terminal.select" }, { name: "terminal.clear_selection" }],
+      // exec 的替身：返回 undefined 就按默认处理（mkdir / cp / rm 成功，读剪贴板看 clipboardImage）
+      execCalls: [], execFn: null, clipboardImage: false,
     });
     globalThis.localStorage = new MemStorage();
     globalThis.sessionStorage = new MemStorage();
@@ -47,12 +51,26 @@ export const settings = () => ({});
 export const nextCommand = () => new Promise(() => {});
 export const window = () => ({ platform: host.platform });
 export const theme = () => new Proxy({}, { get: (_t, k) => (typeof k === "string" ? `#${k}` : undefined) });
-export function run(name, args) { host.runs.push([name, args]); return null; }
+export const commands = () => host.commands;
+export function run(name, args) {
+  host.runs.push([name, args]);
+  const t = host.terminals.find((x) => x.address === args?.terminal);
+  if (t && name === "terminal.select") t.selection = host.cursor && { start: host.cursor, end: host.cursor };
+  if (t && name === "terminal.clear_selection") t.selection = null;
+  return null;
+}
 export function openOverlay(spec) { host.overlays.push(spec); return `ov-${host.overlays.length}`; }
 export function closeOverlay(id) { host.closed.push(id); return null; }
 export async function hc(args) { host.hcCalls.push(args); return host.hc(args); }
-export async function exec(cmd, args) {
+export async function exec(cmd, args, opts) {
+  host.execCalls.push([cmd, args, opts]);
+  const custom = host.execFn?.(cmd, args, opts);
+  if (custom !== undefined) return custom;
   if (cmd === "ls" && !host.lsFails) return { code: 0, stdout: (await listDir(args.at(-1))).join("\n") + "\n", stderr: "" };
+  if (cmd === "mkdir" || cmd === "cp" || cmd === "rm") return { code: 0, stdout: "", stderr: "" };
+  // 读剪贴板图片：macOS 的 osascript 成功时输出 ok；Linux 的 sh 脚本以退出码表示
+  if (cmd === "osascript") return { code: 0, stdout: host.clipboardImage ? "ok\n" : "none\n", stderr: "" };
+  if (cmd === "sh" && args[1]?.includes("xclip")) return { code: host.clipboardImage ? 0 : 1, stdout: "", stderr: "" };
   return { code: 1, stdout: "", stderr: `${cmd}: not available in test` };
 }
 export async function readTextFile(path) { return host.files.get(path) ?? null; }
@@ -105,6 +123,7 @@ function el(kind) {
 }
 export const div = () => el("div");
 export const svg = () => el("svg");
+export const image = (path) => { const e = el("image"); e._p.path = path; return e; };
 export const v_flex = () => el("v_flex");
 export const h_flex = () => el("h_flex");
 

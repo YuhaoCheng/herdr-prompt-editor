@@ -34,12 +34,12 @@ function screen(box, mode = 0) {
 function core(opts = {}) {
   const st = { state: "live", status: { app: "claude-code", state: "idle" }, pid: 222, created: 111, box: "", mode: 0, keysPressed: [], ...opts };
   host.hc = async (args) => {
-    if (args[0] === "read") return st.read ? st.read(args) : { code: 0, stdout: JSON.stringify({ complete: true, how: "screen", text: screen(st.box, st.mode) }), stderr: "" };
+    if (args[0] === "read") return st.read ? st.read(args) : { code: 0, stdout: JSON.stringify({ complete: true, how: "screen", text: screen(st.box || st.suggestion || "", st.mode) }), stderr: "" };   // 框空着时显示 Claude 的建议（suggestion），按键删不掉它
     if (args[0] === "keys") {
       const keys = args.slice(args.indexOf("--") + 2);
       st.keysPressed.push(...keys);
       if (st.keys) return st.keys(args);
-      if (!st.stuck && keys.includes("ctrl+u")) st.box = "";
+      if (keys.includes("ctrl+u")) st.box = st.stuck ? st.box.slice(0, -1) : "";   // stuck：每次只删掉一个字，删不干净
       st.mode += keys.filter((k) => k === "shift+tab").length;
       return { code: 0, stdout: '{"status":"idle","turn":3}', stderr: "" };
     }
@@ -48,6 +48,7 @@ function core(opts = {}) {
       return { code: 0, stdout: JSON.stringify({ address: "t6", state: st.state, status: st.status, turn: 3, created_ms: st.created, foreground: { pid: st.pid } }), stderr: "" };
     }
     if (args[0] === "send") return st.send ? st.send(args) : { code: 0, stdout: '{"started":true,"status":"idle","turn":3}', stderr: "" };
+    if (args[0] === "put") return st.put ? st.put(args) : { code: 0, stdout: JSON.stringify({ bytes: 1, path: `/far/${args.at(-1).split("/").pop()}` }), stderr: "" };
     throw new Error(`unexpected hc ${args}`);
   };
   return st;
@@ -702,7 +703,7 @@ test("署名：main.js 文件头和 RECIPE.md 的创建人、版本一致", () =
   const creator = head.match(/Created by: (.+)/)?.[1].trim();
   const version = head.match(/Version: (\S+)/)?.[1];
   assert.equal(creator, "Cheng Rovio");
-  assert.equal(version, "0.4.0");
+  assert.equal(version, "0.5.0");
   assert.match(recipe, new RegExp(`\\*\\*Created by:\\*\\* ${creator}\\s*$`, "m"));
   assert.match(recipe, new RegExp(`\\*\\*Version:\\*\\* ${version.replaceAll(".", "\\.")}\\s*$`, "m"));
   assert.match(read("CHANGELOG.md"), new RegExp(`## ${version.replaceAll(".", "\\.")}`));
@@ -1057,7 +1058,7 @@ test("发送：输入框本来就是空的，不按键", async () => {
   assert.doesNotMatch(ui.text(), /原来的内容已清掉/);
 });
 
-test("发送：终端输入框清不干净，不发送，记为没有发送，草稿保留", async () => {
+test("发送：终端输入框清不干净（每轮都删掉一点但删不完），不发送，记为没有发送，草稿保留", async () => {
   core({ box: "stubborn", stuck: true });
   host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "keep me" }));
   const ui = await mount(await load(), { overlay: "ov" });
@@ -1543,4 +1544,259 @@ test("存模板：名字留空时，第一行相同也不覆盖旧模板，自�
   assert.match(ui.text(), /已存为模板「同一行 \(2\)」/);
   await host.settle();
   assert.deepEqual(disk(SETTINGS).templates.map((t) => [t.name, t.text]), [["同一行 (2)", "同一行\n内容二"], ["同一行", "同一行\n内容一"]]);   // 新的在前
+});
+
+// ---------- v0.5.0：Claude 的输入建议、图片 ----------
+const IMGDIR = "/app/data/prompt-editor/images/";
+const thumbs = (ui) => { const out = []; walk(ui.tree(), (e) => { if (e._kind === "image") out.push(e._p.path); }); return out; };
+const drop = (ui, paths) => { let hit = null; walk(ui.tree(), (e) => { if (!hit && e._on.on_drop) hit = e; }); assert.ok(hit, "没有 on_drop"); return hit._on.on_drop({ paths }, ui.cx); };
+const execs = (cmd) => host.execCalls.filter(([c]) => c === cmd);
+
+test("发送：终端输入框里只有 Claude 的建议（按键删不掉），照样发送编辑器内容", async () => {
+  const st = core({ suggestion: "commit this" });
+  host.cursor = { row: 40, col: 2 };
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("editor prompt");
+  host.hcCalls.length = 0;
+  await sendAndSettle(ui);
+  assert.deepEqual(host.hcCalls.map((a) => a[0]), ["get", "read", "keys", "read", "get", "send"]);
+  assert.equal(sends()[0].at(-1), "editor prompt");
+  assert.equal(disk().attempt.status, "started");
+  assert.doesNotMatch(ui.text(), /原来的内容已清掉/);
+  void st;
+});
+
+test("发送：真打的字清掉之后 Claude 的建议又冒出来，照样发送，并说明清掉了", async () => {
+  const st = core({ box: "real half", suggestion: "commit this" });
+  host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "editor prompt" }));
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.click("pe-import-dismiss");
+  host.cursor = { row: 40, col: 2 };   // 真打的字清掉后建议冒出来，光标回到行首
+  host.hcCalls.length = 0;
+  await sendAndSettle(ui);
+  assert.deepEqual(host.hcCalls.map((a) => a[0]), ["get", "read", "keys", "read", "keys", "read", "get", "send"]);
+  assert.equal(sends()[0].at(-1), "editor prompt");
+  assert.match(ui.text(), /原来的内容已清掉/);
+  void st;
+});
+
+test("打开时：终端光标停在框首，说明那是 Claude 的建议，不导入也不弹卡片；看完光标把选区清掉", async () => {
+  core({ suggestion: "commit this" });
+  host.cursor = { row: 40, col: 2 };
+  const ui = await mount(await load(), { overlay: "ov" });
+  assert.equal(ui.ed().value(), "");
+  assert.equal(ui.has("pe-import"), false);
+  assert.deepEqual(host.runs.filter(([n]) => n.startsWith("terminal.")).map(([n]) => n), ["terminal.clear_selection", "terminal.select", "terminal.clear_selection"]);
+  assert.deepEqual(host.runs.find(([n]) => n === "terminal.select")[1], { terminal: "t6", at: "cursor" });
+  assert.equal(host.terminals[0].selection, null);
+});
+
+test("打开时：看不到终端光标（没有 terminal.select、或终端没显示），不自动导入，弹卡片问要不要导入", async () => {
+  for (const setup of [() => { host.cursor = null; }, () => { host.commands = []; }]) {
+    host.reset(); agentT6(); core({ box: "maybe typed" }); setup();
+    const ui = await mount(await load(), { overlay: "ov" });
+    assert.equal(ui.ed().value(), "");
+    assert.match(ui.text(), /可能是 Claude 的建议/);
+    ui.click("pe-import-replace");
+    assert.equal(ui.ed().value(), "maybe typed");
+    assert.equal(ui.has("pe-import"), false);
+  }
+  assert.equal(host.runs.some(([n]) => n === "terminal.select"), false);   // 没有这个命令就不调，免得 Herdr 报未知命令
+});
+
+test("打开时：终端输入框是空的就不去看光标", async () => {
+  core();
+  await mount(await load(), { overlay: "ov" });
+  assert.equal(host.runs.some(([n]) => n.startsWith("terminal.")), false);
+});
+
+test("粘贴图片：从剪贴板读到 app 目录下的 images/，光标处插入 [图片 #1]，上方显示缩略图；关掉重开还在", async () => {
+  host.clipboardImage = true;
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("看这个 ");
+  ui.ed().emit("paste_other"); await host.settle();
+  assert.equal(ui.ed().value(), "看这个 [图片 #1]");
+  const [, args] = execs("sh")[0];
+  assert.ok(args[1].includes("xclip") && args[3].startsWith(IMGDIR) && args[3].endsWith(".png"), "路径作为参数传进固定脚本");
+  assert.deepEqual(thumbs(ui), [args[3].slice("/app/".length)]);   // image() 的路径相对 app 目录
+  host.runTimers(); await host.settle();
+  await ui.close();
+  const again = await mount(await load(), { overlay: "ov" });
+  assert.equal(again.ed().value(), "看这个 [图片 #1]");
+  assert.equal(thumbs(again).length, 1);
+});
+
+test("粘贴图片：macOS 用 osascript；剪贴板里没有图片就提示，编辑器不变", async () => {
+  host.platform = "macos";
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().emit("paste_other"); await host.settle();
+  assert.equal(ui.ed().value(), "");
+  assert.match(ui.text(), /剪贴板里没有/);
+  const [cmd, args] = execs("osascript")[0];
+  assert.equal(cmd, "osascript");
+  assert.ok(args.at(-1).startsWith(IMGDIR));
+  host.clipboardImage = true;
+  ui.ed().emit("paste_other"); await host.settle();
+  assert.equal(ui.ed().value(), "[图片 #1]");
+});
+
+test("拖入文件：只收图片，拷进 images/ 后依次插入标记", async () => {
+  const ui = await mount(await load(), { overlay: "ov" });
+  await drop(ui, ["/x/a.png", "/x/notes.txt", "/x/b.JPG"]); await host.settle();
+  assert.equal(ui.ed().value(), "[图片 #1][图片 #2]");
+  const cps = execs("cp").map(([, a]) => a);
+  assert.deepEqual(cps.map((a) => a.at(-2)), ["/x/a.png", "/x/b.JPG"]);
+  assert.ok(cps.every((a) => a.at(-1).startsWith(IMGDIR)));
+  assert.ok(cps[1].at(-1).endsWith(".jpg"));
+  await drop(ui, ["/x/notes.txt"]); await host.settle();
+  assert.match(ui.text(), /只能添加/);
+});
+
+test("「添加图片」按钮：macOS 弹文件选择，多选的都插入；取消什么都不做；Linux 没有 zenity 就提示", async () => {
+  host.platform = "macos";
+  host.execFn = (cmd, args) => (cmd === "osascript" && args.join(" ").includes("choose file") ? { code: 0, stdout: "/p/one.png\n/p/two.webp\n", stderr: "" } : undefined);
+  let ui = await mount(await load(), { overlay: "ov" });
+  ui.click("pe-add-image"); await host.settle();
+  assert.equal(ui.ed().value(), "[图片 #1][图片 #2]");
+  assert.equal(execs("osascript")[0][2].timeout, 600000);
+  host.execFn = (cmd) => (cmd === "osascript" ? { code: 1, stdout: "", stderr: "execution error: User canceled. (-128)" } : undefined);
+  ui.click("pe-add-image"); await host.settle();
+  assert.equal(ui.ed().value(), "[图片 #1][图片 #2]");
+  assert.doesNotMatch(ui.text(), /canceled/);
+  host.reset(); agentT6(); core();
+  host.execFn = (cmd) => (cmd === "zenity" ? Promise.reject(new Error("zenity: not found")) : undefined);
+  ui = await mount(await load(), { overlay: "ov" });
+  ui.click("pe-add-image"); await host.settle();
+  assert.match(ui.text(), /zenity/);
+});
+
+test("发送图片：每个登记过的标记先 hc put，再换成落地路径；没登记的 [图片 #9] 原样；成功后删掉本地副本", async () => {
+  const puts = [];
+  core({ put: (args) => { puts.push(args); return { code: 0, stdout: JSON.stringify({ bytes: 9, path: `/far/t6/${args.at(-1).split("/").pop()}` }), stderr: "" }; } });
+  host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "看 [图片 #1] 和 [图片 #2]，忽略 [图片 #9]，再看 [图片 #1]", images: { 1: `${IMGDIR}a.png`, 2: `${IMGDIR}b.png`, 3: `${IMGDIR}gone.png` } }));
+  const ui = await mount(await load(), { overlay: "ov" });
+  host.hcCalls.length = 0;
+  await sendAndSettle(ui);
+  assert.deepEqual(host.hcCalls.map((a) => a[0]), ["get", "put", "put", "read", "get", "send"]);   // 传图可能花了好几秒，发之前再核对一次
+  assert.deepEqual(puts.map((a) => a.slice(0, 4)), [["put", "--json", "--", "t6"], ["put", "--json", "--", "t6"]]);
+  assert.equal(sends()[0].at(-1), "看 /far/t6/a.png 和 /far/t6/b.png，忽略 [图片 #9]，再看 /far/t6/a.png");
+  assert.equal(disk().attempt.prompt, "看 /far/t6/a.png 和 /far/t6/b.png，忽略 [图片 #9]，再看 /far/t6/a.png");
+  assert.equal(ui.ed().value(), "");
+  assert.deepEqual(disk().images, {});
+  assert.deepEqual(execs("rm").flatMap(([, a]) => a.filter((x) => x.startsWith("/"))).sort(), [`${IMGDIR}a.png`, `${IMGDIR}b.png`, `${IMGDIR}gone.png`]);
+});
+
+test("发送图片：hc put 失败就不发送，记为没有发送，草稿和图片都留着", async () => {
+  core({ put: () => ({ code: 1, stdout: "", stderr: '{"error":{"kind":"invalid_params","message":"larger than 8 MB"}}' }) });
+  host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "看 [图片 #1]", images: { 1: `${IMGDIR}a.png` } }));
+  const ui = await mount(await load(), { overlay: "ov" });
+  await sendAndSettle(ui);
+  assert.equal(sends().length, 0);
+  assert.equal(disk().attempt.status, "failed");
+  assert.match(ui.text(), /第 1 张图片传不过去.*8 MB/);
+  assert.equal(ui.ed().value(), "看 [图片 #1]");
+  assert.deepEqual(disk().images, { 1: `${IMGDIR}a.png` });
+  assert.equal(execs("rm").length, 0);
+});
+
+test("0.1.11 没有 replace：图片标记追加到末尾", async () => {
+  host.legacyEditor = true;
+  host.clipboardImage = true;
+  host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "已有" }));
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().emit("paste_other"); await host.settle();
+  assert.equal(ui.ed().value(), "已有 [图片 #1]");
+});
+
+// ---------- v0.5.0 审查后补的 ----------
+test("claudeInput：真实的建议截屏读出来和真打的字一样（所以要靠光标区分）", async () => {
+  const { claudeInput } = await load();
+  assert.deepEqual(claudeInput(fixture("suggestion")), { text: "write tests for add", collapsed: false, lines: 1, shell: false });
+});
+
+test("发送：按键后框里的字没变、但终端光标不在行首（真打的字没删掉，例如 vim 模式），不发送", async () => {
+  const st = core({ box: "vim normal text" });
+  st.keys = () => ({ code: 0, stdout: "{}", stderr: "" });   // 按了键，字没动
+  host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "editor prompt" }));
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.click("pe-import-dismiss");
+  await sendAndSettle(ui);
+  assert.equal(sends().length, 0);
+  assert.equal(disk().attempt.status, "failed");
+  assert.match(ui.text(), /没能清空/);
+});
+
+test("发送：看不到终端光标时，按键后没变的字仍按建议处理，照常发送", async () => {
+  core({ suggestion: "commit this" });
+  host.commands = [];
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.click("pe-import-dismiss");
+  ui.ed().type("editor prompt");
+  await sendAndSettle(ui);
+  assert.equal(sends()[0].at(-1), "editor prompt");
+});
+
+test("打开时：多行的字、光标停在某一行行首，不当成建议，弹卡片问", async () => {
+  core({ box: "line one\nline two" });
+  host.cursor = { row: 41, col: 2 };
+  const ui = await mount(await load(), { overlay: "ov" });
+  assert.equal(ui.ed().value(), "");
+  assert.match(ui.text(), /可能是 Claude 的建议/);
+});
+
+test("「导入 / 不要」卡片：卡片出来后又在编辑器里打了字，点导入是追加，不覆盖", async () => {
+  core({ box: "from terminal" });
+  host.cursor = null;
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("typed after card");
+  ui.click("pe-import-replace");
+  assert.equal(ui.ed().value(), "typed after card\n\nfrom terminal");
+});
+
+test("发送图片：图片传过去之后清空终端失败，发送记录里存的还是带标记的原文", async () => {
+  core({ box: "stubborn", stuck: true });
+  host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "看 [图片 #1]", images: { 1: `${IMGDIR}a.png` } }));
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.click("pe-import-dismiss");
+  await sendAndSettle(ui);
+  assert.equal(disk().attempt.status, "failed");
+  assert.equal(disk().attempt.prompt, "看 [图片 #1]");
+});
+
+test("发送成功后只删 images/ 目录里的副本，别的路径不碰", async () => {
+  core();
+  host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "看 [图片 #1]", images: { 1: `${IMGDIR}a.png`, 2: "/Users/me/Desktop/keep.png" } }));
+  const ui = await mount(await load(), { overlay: "ov" });
+  await sendAndSettle(ui);
+  const removed = execs("rm").flatMap(([, a]) => a.filter((x) => x.startsWith("/")));
+  assert.deepEqual(removed, [`${IMGDIR}a.png`]);
+});
+
+test("看光标时窗口被关掉（热更新）：也要把终端里的选区清掉", async () => {
+  core({ box: "typed" });
+  host.cursor = null;   // 选不上，会一直等
+  const mod = await load();
+  host.props = { overlay: "ov" };
+  const cx = makeCx(); host.eventCx = cx;
+  const realSleep = cx.sleep;
+  let n = 0;
+  cx.sleep = () => { if (++n === 2) cx.dead = true; return realSleep(); };
+  const view = new mod.default(); view.init(host.props, cx);
+  await host.settle();
+  const names = host.runs.filter(([k]) => k.startsWith("terminal.")).map(([k]) => k);
+  assert.equal(names.at(-1), "terminal.clear_selection");
+  assert.equal(names.filter((k) => k === "terminal.clear_selection").length, 2);
+});
+
+test("粘贴图片时窗口已经关了：读出来的文件删掉，不留孤儿", async () => {
+  host.clipboardImage = true;
+  const ui = await mount(await load(), { overlay: "ov" });
+  let release;
+  host.execFn = (cmd) => (cmd === "sh" ? new Promise((r) => { release = () => r({ code: 0, stdout: "", stderr: "" }); }) : undefined);
+  ui.ed().emit("paste_other"); await host.settle();
+  await ui.close();
+  host.execFn = null;
+  release(); await host.settle();
+  const dest = execs("sh")[0][1][3];
+  assert.ok(execs("rm").some(([, a]) => a.includes(dest)));
 });

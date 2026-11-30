@@ -1,6 +1,6 @@
 /**
  * Herdr Prompt Editor
- * Version: 0.4.0
+ * Version: 0.5.0
  * Created by: Cheng Rovio
  */
 // Prompt 编辑器：⌘⇧E 打开，⌘↩ 发给打开时锁定的那个 Agent，Enter 换行，Esc 关闭（保留草稿）。
@@ -8,10 +8,11 @@
 // 发送顺序：记录写盘 → hc get 校验身份 → 写 sending → hc send。结果拿不准一律「待确认」，绝不自动重发。
 // 参数用数组交给 hc，不经过 shell。接口实测见同目录 compatibility.md。
 // 模板存在 _settings.json，⌘T 打开；正文里有 {{…}} 时 Tab 跳到下一个；目标是 Claude Code 时 Shift+Tab 替用户在终端里按一下，切换权限模式。
+// 图片（粘贴、拖入、选文件）先拷到 data/prompt-editor/images/，正文里记成 [图片 #N]；发送时用 hc put 传到 Agent 那台机器，标记换成落地路径。
 
-import { View, div } from "gpui-kit";
+import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
-import { props, focused, agents, terminals, panes, hc, exec, run, openOverlay, closeOverlay, nextCommand, theme, window as win, appHome, readTextFile, writeTextFile } from "herdr";
+import { props, focused, agents, terminals, panes, commands, hc, exec, run, openOverlay, closeOverlay, nextCommand, theme, window as win, appHome, readTextFile, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
 
 const SEND = "prompt_editor::Send";
@@ -78,6 +79,19 @@ export function claudeInput(screen) {
   return { text: (head[1] === "!" ? "!" : "") + text, collapsed, lines: box.length, shell: head[1] === "!" };
 }
 
+// 编辑器里的图片标记；编号登记在草稿数据的 images 里（编号 → 本地副本路径）
+const IMG = /\[图片 #(\d+)\]/g;
+const IMG_EXT = /\.(png|jpe?g|gif|webp)$/i;
+// 读剪贴板里的图片，写到参数给的路径。脚本是固定的，路径作为参数传入，不拼进脚本。
+// macOS：输出 ok 表示写好了，none 表示剪贴板里没有图片。
+const MAC_CLIP = ["on run argv", "try", "set png to the clipboard as «class PNGf»", "on error", "return \"none\"", "end try",
+  "set fh to open for access POSIX file (item 1 of argv) with write permission", "set eof of fh to 0", "write png to fh", "close access fh", "return \"ok\"", "end run"];
+// Linux：X11 用 xclip，Wayland 用 wl-paste；写出空文件就算没有图片
+const LINUX_CLIP = 'xclip -selection clipboard -t image/png -o > "$1" 2>/dev/null || wl-paste --type image/png > "$1" 2>/dev/null; test -s "$1" || { rm -f "$1"; exit 1; }';
+const MAC_PICK = ["tell me to activate", "set picked to choose file of type {\"public.image\"} with prompt \"选择要发给 Agent 的图片\" with multiple selections allowed",
+  "set out to \"\"", "repeat with f in picked", "set out to out & POSIX path of f & linefeed", "end repeat", "return out"];
+const osa = (lines) => lines.flatMap((l) => ["-e", l]);
+
 // 输入框下面那条线之后的模式行（实测见 compatibility.md）：
 // "⏵⏵ auto mode on (shift+tab to cycle)"、"⏸ manual mode on · ? for shortcuts"、"⏵⏵ accept edits on (shift+tab to cycle)"。
 // 返回「图标 名称」；认不出输入框或看不到模式行（shell 模式、补全菜单顶掉了状态行）返回 null，不猜。
@@ -139,6 +153,7 @@ function unstick() {
 }
 
 const dir = () => `${appHome()}/data/prompt-editor/v2`;
+const imgDir = () => `${appHome()}/data/prompt-editor/images`;
 const fileOf = (address) => `${dir()}/${encodeURIComponent(address)}.json`;
 
 async function loadData(address) {
@@ -157,7 +172,7 @@ async function loadData(address) {
   }
   // v0.1 的草稿在浮窗 copy 的 localStorage 里；v2 文件还没有时读进来，旧键不删，回滚 v0.1 还能用
   const v1 = text === null ? localStorage.getItem(`draft:${address}`) : null;
-  const d = { v: 2, address, draft: v1 ?? "", attempt: null, history: [], ...saved };
+  const d = { v: 2, address, draft: v1 ?? "", attempt: null, history: [], images: {}, ...saved };
   // 上一个进程/版本没走完的发送：校验途中断的肯定没发；发送途中断的不知道发没发。
   const a = d.attempt;
   if (a?.status === "validating") Object.assign(a, { status: "failed", lastError: "校验途中中断，没有发送" });
@@ -300,6 +315,7 @@ export default class PromptEditor extends View {
       cx.notify();
     });
     this.ed.on("focus", () => { this.edFocused = true; });
+    this.ed.on("paste_other", (_e, cx) => cx.spawn(async (cx) => this.pasteImage(cx)));
     this.ed.on("blur", () => { this.edFocused = false; });
     const sel = d.sel && d.sel.end <= draft.length ? d.sel : { start: draft.length, end: draft.length };
     this.ed.set_selected_range?.(sel);
@@ -326,15 +342,40 @@ export default class PromptEditor extends View {
     if (this.closed) return;
     try { cx.notify(); } catch { return; }   // 热更新后的旧任务停在这里
     if (!this.fresh || !box || (!box.text && !box.collapsed)) return;
+    // 框里的字可能是真打的，也可能是 Claude 灰色的输入建议（hc read 分不出颜色）。建议显示时终端光标停在框首，真打的字光标在字后面。
+    // 只认单行：多行的字光标停在某一行行首也是列 2，分不出来，当作「不知道」
+    const atStart = box.text ? await this.cursorAtStart(cx).then((v) => (v && box.lines > 1 ? null : v)) : false;
+    if (this.closed) return;
+    try { cx.notify(); } catch { return; }
+    if (atStart) return;
     const now = this.ed.value();
     if (!box.text || box.text === now) {
       if (!box.collapsed) return;
       this.imported = { mode: "info", collapsed: true };
+    } else if (now === "" && this.synced === "" && atStart === null) {
+      this.imported = { mode: "ask", text: box.text, collapsed: box.collapsed };
     } else if (now === "" && this.synced === "") {
       this.imported = { mode: "auto", text: box.text, collapsed: box.collapsed, before: now };
       this.replaceAll(box.text);
     } else this.imported = { mode: "choose", text: box.text, collapsed: box.collapsed };
     try { cx.notify(); } catch {}
+  }
+
+  // 终端光标是否停在输入框行首（列 2，紧跟 "❯ "）。借 Herdr 的选区读光标：选中光标那一格，读完就清掉。
+  // 返回 null：读不到（这个 Herdr 没有 terminal.select，或终端没显示在界面上）。
+  async cursorAtStart(cx) {
+    const terminal = this.target.address;
+    if (!commands().some((c) => c.name === "terminal.select")) return null;
+    const sel = () => terminals().find((x) => x.address === terminal)?.selection;
+    run("terminal.clear_selection", { terminal });
+    run("terminal.select", { terminal, at: "cursor" });
+    let s = null;
+    try {
+      for (let i = 0; i < 10 && !s && !this.closed; i++) { await cx.sleep(50); s = sel(); }
+    } finally {
+      run("terminal.clear_selection", { terminal });
+    }
+    return s ? s.end.col === 2 : null;
   }
 
   takeImport(how, cx) {
@@ -351,7 +392,8 @@ export default class PromptEditor extends View {
 
   // 发送前把 Claude Code 终端输入框里没发出去的字清掉，免得和这次的 Prompt 拼在一起提交。
   // 只按 ctrl+u（删到行首，在行首就并上一行）和 ctrl+k（删到行尾，在行尾就并下一行），每行最多 4 下就清空，空框按了也没事。
-  // 返回是否清掉了东西；认不出输入框（被弹窗挡住、输入太长顶出屏幕）就不按键，照旧发送。
+  // 返回 false：没按键（框是空的，或认不出输入框：被弹窗挡住、输入太长顶出屏幕，照旧发送）；"cleared"：清掉了真打的字；
+  // "suggestion"：框里只剩 Claude 的灰色建议。按键对建议不起作用，真打的字却一按就删，所以按键前后一字不差就是建议，发送时会被我们的文字替换掉。
   async clearBox(live, cx) {
     const fail = (why) => definite(`${why}，没有发送。草稿已保留。`);
     const read = async () => {
@@ -362,7 +404,9 @@ export default class PromptEditor extends View {
     let box = await read();
     if (box?.shell) throw definite("终端里的 Claude Code 在 shell 模式（输入框开头是 !），发出去会被当成命令执行，没有发送。先在终端里退出 shell 模式再发，草稿已保留。");
     if (!box || (!box.text && !box.collapsed)) return false;
+    let cleared = false;
     for (let round = 0; round < 2; round++) {
+      const before = box.text;
       const keys = Array.from({ length: 2 * box.lines + 2 }, () => ["ctrl+u", "ctrl+k"]).flat();
       const r = await hc(["keys", "--json", "--", this.target.address, ...keys]).catch((e) => { throw fail(`清空终端输入框失败：${e.message ?? e}`); });
       if (!live()) throw new Error("stale");
@@ -370,9 +414,69 @@ export default class PromptEditor extends View {
       await cx.sleep(150);   // 等屏幕刷新
       box = await read();
       if (!box) throw fail("清空后认不出终端输入框");
-      if (!box.text && !box.collapsed) return true;
+      if (!box.text && !box.collapsed) return "cleared";
+      if (box.text === before && !box.collapsed) {
+        // 按键没动它：多半是建议。光标停在行首才算数；光标在字上说明是真打的字没删掉（例如 vim 普通模式）。看不到光标时按建议处理
+        const atStart = box.lines === 1 ? await this.cursorAtStart(cx) : false;
+        if (!live()) throw new Error("stale");
+        if (atStart === false) break;
+        return cleared ? "cleared" : "suggestion";
+      }
+      cleared = true;
     }
     throw fail("终端输入框没能清空");
+  }
+
+  // 在光标处插入 [图片 #N]，登记 N → 本地副本，和草稿一起存
+  insertImage(path, cx) {
+    const d = this.data();
+    d.images ??= {};
+    const n = Math.max(0, ...Object.keys(d.images).map(Number)) + 1;
+    d.images[n] = path;
+    const mark = `[图片 #${n}]`;
+    if (this.ed.replace) this.ed.replace(mark);
+    else { const cur = this.ed.value(); this.setText(cur ? `${cur} ${mark}` : mark); }   // 0.1.11 没有选区接口：追加到末尾
+    cx.notify();
+  }
+
+  // ⌘V 粘贴的不是文字（编辑器发 paste_other）：把剪贴板里的图片存成 PNG
+  async pasteImage(cx) {
+    const dest = `${imgDir()}/${newId()}.png`;
+    const mac = win()?.platform === "macos";
+    const ok = await exec("mkdir", ["-p", imgDir()])
+      .then(() => (mac ? exec("osascript", [...osa(MAC_CLIP), dest]) : exec("sh", ["-c", LINUX_CLIP, "sh", dest])))
+      .then((r) => (mac ? r.stdout.trim() === "ok" : r.code === 0), () => false);
+    if (this.closed) return ok && exec("rm", ["-f", "--", dest]).catch(() => {});
+    if (!ok) return this.say("warn", mac ? "剪贴板里没有能读出来的图片。" : "剪贴板里没有能读出来的图片（Linux 上要装 xclip 或 wl-paste）。", cx);
+    this.insertImage(dest, cx);
+  }
+
+  // 拖进来的、选中的文件：只收图片，各拷一份到 images/ 再插入标记
+  async addFiles(paths, cx) {
+    const pics = paths.filter((p) => IMG_EXT.test(p));
+    if (!pics.length) return this.say("warn", "只能添加 png、jpg、gif、webp 图片。", cx);
+    await exec("mkdir", ["-p", imgDir()]).catch(() => {});
+    for (const src of pics) {
+      const dest = `${imgDir()}/${newId()}${IMG_EXT.exec(src)[0].toLowerCase()}`;
+      const r = await exec("cp", ["--", src, dest]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
+      if (this.closed) return exec("rm", ["-f", "--", dest]).catch(() => {});
+      if (r.code !== 0) { this.say("error", `${src} 拷不过来：${r.stderr.trim()}`, cx); continue; }
+      this.insertImage(dest, cx);
+    }
+  }
+
+  // 标题栏「添加图片」：macOS 用 osascript 弹系统的文件选择框，Linux 用 zenity；取消就什么都不做
+  pickImages(cx) {
+    const mac = win()?.platform === "macos";
+    cx.spawn(async (cx) => {
+      const r = await (mac ? exec("osascript", osa(MAC_PICK), { timeout: 600000 })
+        : exec("zenity", ["--file-selection", "--multiple", "--separator=\n", "--file-filter=图片 | *.png *.jpg *.jpeg *.gif *.webp"], { timeout: 600000 }))
+        .catch((e) => ({ code: -1, stderr: String(e.message ?? e) }));
+      if (this.closed) return;
+      if (r.code === -1) return this.say("error", `打不开文件选择框：${r.stderr}${mac ? "" : "（Linux 上要装 zenity）"}`, cx);
+      const paths = r.code === 0 ? r.stdout.split("\n").map((l) => l.trim()).filter(Boolean) : [];
+      if (paths.length) await this.addFiles(paths, cx);
+    });
   }
 
   // Shift+Tab：替用户在终端里按一下 Shift+Tab，切换 Claude Code 的权限模式。草稿不动，终端里不提交任何东西。
@@ -710,15 +814,28 @@ export default class PromptEditor extends View {
         if (!live()) return;
         let check = await this.check();
         if (!live()) return;
+        // 图片先传到 Agent 那台机器（不打任何字），标记换成落地路径；传不过去就不发
+        const imgs = d.images ?? {}, landed = {};
+        for (const [, n] of prompt.matchAll(IMG)) {
+          if (!imgs[n] || landed[n]) continue;
+          const fail = (why) => definite(`第 ${n} 张图片传不过去：${why}，没有发送。草稿和图片都保留着。`);
+          const r = await hc(["put", "--json", "--", address, imgs[n]]).catch((e) => { throw fail(e.message ?? e); });
+          if (!live()) return;
+          if (r.code !== 0) throw fail(hcError(r)?.message ?? r.stderr.trim());
+          const p = JSON.parse(r.stdout).path;
+          landed[n] = /\s/.test(p) ? `"${p}"` : p;
+        }
+        const text = prompt.replace(IMG, (m, n) => landed[n] ?? m);
         const cleared = this.target.app === "claude-code" ? await this.clearBox(live, cx) : false;
         if (!live()) return;
-        // 清空可能花了几秒（Agent 在输出时 hc keys 要等安静），发之前再核对一次，--if 用新状态
-        if (cleared) {
-          a.cleared = true;
+        // 传图、清空都可能花几秒（Agent 在输出时 hc keys 要等安静），发之前再核对一次，--if 用新状态
+        if (cleared || Object.keys(landed).length) {
+          a.cleared = cleared === "cleared";
           check = await this.check();
           if (!live()) return;
         }
-        set("sending", { beforeTurn: check.turn });
+        // 到这里才记下实际要发的文本：之前失败的话，记录里还是带 [图片 #N] 的原文，「恢复到编辑器」能拿回标记
+        set("sending", { beforeTurn: check.turn, prompt: text });
         await save(address).catch((e) => { throw definite(`发送记录写不进磁盘，没有发送：${e.message ?? e}`); });
         if (!live()) return;
         const args = ["send", "--json"];
@@ -726,7 +843,7 @@ export default class PromptEditor extends View {
         if (check.state === "idle" || check.state === "working") args.push("--if", check.state);
         let r;
         typed = true;
-        try { r = await hc([...args, "--", address, prompt]); }
+        try { r = await hc([...args, "--", address, text]); }
         catch (e) { if (live()) set("unknown", { lastError: String(e.message ?? e) }); return; }
         if (!live()) return;
         if (r.code === 0) {
@@ -734,7 +851,13 @@ export default class PromptEditor extends View {
           try { res = JSON.parse(r.stdout); } catch { return set("unknown", { lastError: "hc 的返回无法解析" }); }
           set(res.started === true ? "started" : "submitted", { started: res.started ?? null });
           // 只在编辑器里还是刚发出去的那段时清空；发送途中改过就不动
-          if (clean(this.ed.value()) === prompt) this.setText("");
+          if (clean(this.ed.value()) === prompt) {
+            // 图片的本地副本已经传过去了，删掉（包括正文里标记被删掉、没发的那些）
+            const paths = Object.values(d.images ?? {}).filter((p) => p.startsWith(`${imgDir()}/`));
+            d.images = {};
+            if (paths.length) exec("rm", ["-f", "--", ...paths]).catch(() => {});
+            this.setText("");
+          }
         } else {
           const e = hcError(r);
           if (e && NOT_TYPED.has(e.kind)) set("failed", { lastError: `${e.message}${e.hint ? `（${e.hint}）` : ""}` });
@@ -955,16 +1078,18 @@ export default class PromptEditor extends View {
       info: "终端输入框里有折叠的粘贴，内容取不出来；发送时会一起被清掉。",
       auto: `已从终端输入框导入 ${[...m.text ?? ""].length} 字，发送时会清掉终端里那段。${lost}`,
       choose: `终端输入框里还有一段没发出去的（发送时会被清掉）：${lost}`,
+      ask: `终端输入框里有一段文字，可能是 Claude 的建议，也可能是你打了一半的（发送时都会被替换掉）：${lost}`,
     }[m.mode];
     const card = v_flex().id("pe-import").flex_none().mx(8).mt(8).p(8).gap(6).rounded(6).border_1().border_color(t.border).bg(t.raised).text_size(12)
       .child(div().text_color(t.foreground).child(line))
-      .when(m.mode === "choose", (el) => el.child(div().text_color(t.dim).truncate().child(`「${m.text.split("\n")[0].slice(0, 60)}」`)));
+      .when(m.mode === "choose" || m.mode === "ask", (el) => el.child(div().text_color(t.dim).truncate().child(`「${m.text.split("\n")[0].slice(0, 60)}」`)));
     const actions = h_flex().gap(6);
     if (m.mode === "auto" && this.ed.value() === m.text) actions.child(button("pe-import-undo", "撤销导入", (_e, cx) => this.takeImport("undo", cx)));
     if (m.mode === "choose") actions
       .child(button("pe-import-append", "追加到草稿末尾", (_e, cx) => this.takeImport("append", cx)))
       .child(button("pe-import-replace", "替换草稿", (_e, cx) => this.takeImport("replace", cx)));
-    actions.child(button("pe-import-dismiss", m.mode === "choose" ? "不要" : "知道了", (_e, cx) => this.takeImport("dismiss", cx)));
+    if (m.mode === "ask") actions.child(button("pe-import-replace", "导入", (_e, cx) => this.takeImport(this.ed.value().trim() ? "append" : "replace", cx)));
+    actions.child(button("pe-import-dismiss", m.mode === "choose" || m.mode === "ask" ? "不要" : "知道了", (_e, cx) => this.takeImport("dismiss", cx)));
     return card.child(actions);
   }
 
@@ -980,6 +1105,9 @@ export default class PromptEditor extends View {
     // 有 {{…}} 时 Tab 跳占位符，目标是 Claude Code 时 Shift+Tab 切模式；不满足时这两个键还是编辑器自己的（见 bindKeys）
     const hasFields = Boolean(this.ed?.set_selected_range) && fields(this.ed.value()).length > 0;
     const claude = this.target?.app === "claude-code";
+    // 正文里出现过的图片标记，各显示一张缩略图（image() 的路径相对 Herdr 的 app 目录）
+    const imgs = this.data()?.images ?? {};
+    const pics = this.ed ? [...new Set([...this.ed.value().matchAll(IMG)].map((m) => m[1]))].filter((n) => imgs[n]).map((n) => [n, imgs[n]]) : [];
     const button = (id, label, onClick) => div().id(id).flex_none().px(8).py(2).rounded(4).text_size(12).border_1().border_color(t.border).bg(t.popover)
       .text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(onClick).child(label);
 
@@ -991,6 +1119,7 @@ export default class PromptEditor extends View {
       .when(Boolean(this.target), (el) => el.child(div().text_size(12).text_color(t.muted)
         .child(`${live ? live.status : "已不在 Agent 列表"}${this.modeBusy ? " · 切换中…" : this.agentMode ? ` · ${this.agentMode}` : ""}`)))
       .when(Boolean(this.ed), (el) => el
+        .child(button("pe-add-image", "添加图片", (_e, cx) => this.pickImages(cx)))
         .child(button("pe-templates", this.showTemplates ? "收起模板" : "模板", (_e, cx) => this.toggleTemplates(cx)))
         .child(button("pe-history", this.showHistory ? "收起历史" : "历史", (_e, cx) => this.toggleHistory(cx)))
         .child(button("pe-mode", this.composer ? "改为浮窗" : "停靠到底部", (_e, cx) => this.switchMode(cx))))
@@ -1031,7 +1160,12 @@ export default class PromptEditor extends View {
       .when(Boolean(this.ed && this.showTemplates), (el) => el.child(this.templatePanel(t, button)))
       .when(Boolean(this.ed && this.showHistory), (el) => el.child(this.historyPanel(t, button)))
       .child(this.ed
-        ? v_flex().id("pe-body").key_context(["PeBody", hasFields && "pe_fields", claude && "pe_claude"].filter(Boolean).join(" ")).flex_1().min_h(0).p(8).on_mouse_down("left", stop).child(Editor.new(this.ed).size_full())
+        ? v_flex().id("pe-body").key_context(["PeBody", hasFields && "pe_fields", claude && "pe_claude"].filter(Boolean).join(" ")).flex_1().min_h(0).p(8).gap(6)
+          .on_mouse_down("left", stop).on_drop((e, cx) => { cx.spawn(async (cx) => this.addFiles(e.paths ?? [], cx)); })
+          .when(pics.length > 0, (el) => el.child(h_flex().id("pe-images").flex_none().gap(6).children(pics.map(([n, path]) => v_flex().id(`pe-img-${n}`).flex_none().items_center()
+            .child(image(path.startsWith(`${appHome()}/`) ? path.slice(appHome().length + 1) : path).h(48).w(72))
+            .child(div().text_size(11).text_color(t.dim).child(`#${n}`))))))
+          .child(Editor.new(this.ed).size_full())
         : div().flex_1())
       .child(footer);
 

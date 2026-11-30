@@ -5,7 +5,7 @@ description: 在 Mac 上安装、更新或重装 Herdr App 的 prompt-editor mod
 
 # 安装 Herdr Prompt Editor
 
-mod 的源码、文档和 node 测试在仓库 https://github.com/YuhaoCheng/herdr-prompt-editor。当前版本 **v0.4.0**，写在 `main.js` 文件头的 `Version:`。功能、用法和实现说明见仓库里的 `RECIPE.md`，版本变化见 `CHANGELOG.md`，依赖的 Herdr 接口实测见 `compatibility.md`。本 skill 只负责安装。
+mod 的源码、文档和 node 测试在仓库 https://github.com/YuhaoCheng/herdr-prompt-editor。当前版本 **v0.5.0**，写在 `main.js` 文件头的 `Version:`。功能、用法和实现说明见仓库里的 `RECIPE.md`，版本变化见 `CHANGELOG.md`，依赖的 Herdr 接口实测见 `compatibility.md`。本 skill 只负责安装。
 
 本 skill 有两份，内容相同，改了要两边同步：
 - 仓库里的 `.claude/skills/installing-herdr-prompt-editor/`：在仓库里运行时直接装所在仓库的 mod。
@@ -66,9 +66,11 @@ PROMPT_EDITOR_SRC=$L/mod bash $L/scripts/install.sh; echo "exit=$?"
   - Claude Code 终端输入框里打了一半的内容，打开编辑器时会带进来；编辑器里已有草稿时弹卡片让你选。发送时只发编辑器里的内容，终端里那段会被清掉。
   - 模板：标题栏「模板」或 ⌘T 打开，可以搜索、插入、把当前内容存为模板。模板里用 `{{提示}}` 标出要填的地方，插入后按 Tab 依次跳过去。
   - 在编辑器里按 Shift+Tab 切换 Claude Code 的权限模式（auto / manual / accept edits / plan），标题栏显示当前模式。
+  - 图片：⌘V 粘贴截图或复制的图片、把图片文件拖进编辑区，或点标题栏「添加图片」选文件。图片在正文里显示成 `[图片 #N]`，发送时会传到 Agent 那台机器。
+  - Claude 在输入框里显示的灰色建议不会被导入，也不影响发送，以编辑器里的内容为准。
 - **快捷键更新**：keys.json 一旦被改过，以后 Herdr 版本新增的默认快捷键就不会再自动合并进来。
 - **其他 Agent（Codex 等）发送前要自己清空终端输入框**：不读也不清这些 Agent 的输入框。终端里留了没发出去的文字时，hc 最多会等 60 秒，然后把那段文字和 Prompt 一起提交。
-- **只在 Linux 上验证过**：读取和清空 Claude Code 输入框是在 Linux 沙箱里实测的，Mac 上没试过。
+- **只在 Linux 上验证过**：读取和清空 Claude Code 输入框、识别灰色建议、图片上传是在 Linux 沙箱里实测的。Mac 上读剪贴板图片、拖入、选文件对话框都还没试过。
 
 ## 卸载
 

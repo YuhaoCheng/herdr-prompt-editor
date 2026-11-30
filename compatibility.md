@@ -1,6 +1,6 @@
 # prompt-editor 兼容性记录
 
-本文件记录 v0.4.0 依赖的接口，以及每一项在本机实测的结果，日期 2026-11-18。
+本文件记录 v0.5.0 依赖的接口，以及每一项在本机实测的结果，日期 2026-11-18。
 
 **测试版本**：
 - 主测：Herdr App 0.1.16，跑在 Linux 沙箱里（Xvfb + lavapipe），herdr-core / `hc` 0.1.21。
@@ -27,6 +27,11 @@
 | 输入框里的按键 | `InputState` + 外层 `on_key_down` | ✅ | — | ↑ ↓ Enter Esc 都能冒泡到外层；Enter 还会触发 `submit`。被绑定成 action 的键（Tab、⌘T）不会再出现在 `on_key_down` 里。 |
 | focus 事件 | `EditorState.on("focus")`、`InputState.on("focus")` | ❌ 不触发 | — | 重启 App 后也不触发，不能靠它们判断键盘在哪。<br>v0.2 起 Composer 靠它们决定要不要把键盘抢回编辑器，结果在历史搜索框里打第二个字就被抢走。现在面板开着时不抢。 |
 | 组词时按 Tab | ibus libpinyin | ✅ | — | 正文里有 `{{…}}`、预编辑文字「你好」还没上屏时按 Tab：不跳占位符，预编辑文字被输入法清掉，正文不变。 |
+| 把文件放到 Agent 那台机器 | `hc put --json -- <地址> <本地文件>` | ✅ | — | 返回 `{bytes, path}`，`path` 是终端所在机器上的路径（随终端删除，单个最多 8 MB）。本地和远程都实测过。只写文件，不打字。 |
+| 看终端光标 | `run("terminal.select", {terminal, at: "cursor"})` 后读 `terminals()` 的 `selection.end` | ✅ | 未测 | 给出光标所在格子（行从最早的历史算起，列从 0 算）。会在终端里留下一格选区，`terminal.clear_selection` 清掉。要求终端显示在界面上。 |
+| 粘贴的不是文字 | `EditorState.on("paste_other")` | ✅ | — | 剪贴板里只有图片时触发，事件体是空的，编辑器内容不变。图片数据要自己读。 |
+| 显示图片 | gpui-kit 的 `image(path)` | ✅ | 有该 API | 路径相对 Herdr 的 app 目录（`appHome()`）；`/绝对路径`、`../`、`file://` 都显示不出来。 |
+| Herdr 自带的读剪贴板图片 / 选图片 | `feedbackPasteImage()` / `feedbackPickImages()` | ❌ | — | 普通 mod 调用抛 `feedback screenshots are frame-only`。 |
 | 发送 | `hc send --json [--if idle\|working] -- <地址> <文本>` | ✅ | ✅ | `--if` 只接受 idle 和 working。<br>结果 `{started, status, turn}`。<br>错误输出到 stderr，格式 `{error:{kind,message,hint}}`。 |
 | 调用时限 | `hc(args)` | 30 秒 | 30 秒 | 超时后 reject，报错 `hc took longer than 30 s and was stopped`。<br>此时 core 那边可能**已经或之后才**打字：hc 被中止后，send 在 core 里不一定撤销。 |
 | 持久化（跨窗口和面板共享） | `readTextFile` / `writeTextFile(path, text, expected)` + `fs.mkdir` | ✅ | ✅ | 写入是原子替换。<br>`expected` 不匹配会被拒绝，可作为 CAS。<br>**单个文件上限 1 MiB**，读写都受限。<br>`herdr-app check` 期间不允许写 app 目录，`fs.writeFile` 会同步抛错。 |
@@ -63,6 +68,12 @@
   - manual 模式下 Agent 会停在权限确认，状态是 blocked，这时屏幕上没有输入框。
   - shell 模式下状态行换成 `! for shell mode`，看不到模式行；这时按 Shift+Tab 仍会切换权限模式，退出 shell 模式后才看得到。
   - `hc keys` 的帮助写着先等约 3 秒安静再按，也没有像 `hc send` 那样拒绝 blocked 的说明。Agent 工作中按，键可能落进刚弹出的确认框；所以只在 idle / done 时按。确认框里 Shift+Tab 具体起什么作用没有实测。
+- **灰色输入建议**（prompt suggestion，用户的 `~/.claude.json` 里 `tengu_prompt_suggestion` 是开的；沙箱用 `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=1` 强制打开）：
+  - 回合结束约 4 秒后出现在空输入框里，`hc read` 读出来就是 `❯\xa0commit this`，和真打的字没有任何区别。不是每个回合都有。
+  - `ctrl+u` / `ctrl+k` 删不掉它；真打的字被清空后，它又会冒出来。
+  - 它显示时 `hc send` 照常把我们的文字提交（粘贴会替换掉建议）。
+  - 它显示时终端光标停在行首（列 2）；真打了字，光标在字后面（例如打 3 个字是列 5）；真打了字又按 Home，光标也在列 2，分不出来。
+- **图片路径**：`hc send` 的文字里带图片路径时，Claude Code 会把路径变成 `[Image #N]` 附件直接看图；路径后面紧跟别的字时，它改用 Read 工具读这个文件。两种都能看到图。
 - **清空后发送**：人在终端里打过字后，用 `hc keys` 清空，再 `hc send` 立即投递（0.23 秒）。对照组不清空，`hc send` 被 core 扣住；实验在 6 秒时中止，之后也没有投递。
 
 ## 已知限制
@@ -83,7 +94,9 @@
 - 用 macOS 输入法组词时 `change` 是否同样不触发，决定了组词保护在 Mac 上是否生效。
 - Option+←/→ 是否被编辑器正确处理。
 - Mac 上 Claude Code 输入框的样子，以及 `ctrl+u` / `ctrl+k` 清空是否同样有效。解析规则来自 Linux 上的 Claude Code，两边是同一个终端程序，预计相同。
-- 空输入框里会不会出现灰色的建议文字。沙箱里的 Claude Code 没有，纯文本读屏也分不出颜色。如果有，打开时会把它当成内容导入；发送时按键删不掉它，会报「没能清空」而拒发。
+- Mac 上 Claude Code 的灰色建议显示时，终端光标是不是同样停在行首（列 2）。不是的话：建议又会被导入；或者发送时被当成删不掉的真文字而拒发。
 - ⌘T、Shift+Tab 在 Mac 上会不会和 Herdr 或系统快捷键冲突。沙箱里 Herdr 的默认快捷键没有 ⌘T（新建 tab 是 ctrl-shift-t）。
 - Mac 输入法组词时按 Tab，组词保护（`value()` 和最后一次 change 不一致）是否同样有效。
-- Mac 上的 `hc` 支不支持 `read` 和 `keys` 子命令。不支持的话，发给 Claude Code 时会报「读不到终端屏幕」并拒发。
+- macOS 上读剪贴板图片（`osascript` 的 `the clipboard as «class PNGf»`）：截图、浏览器「复制图片」应该都行；Finder 里复制的图片文件，剪贴板里同时有文件名文字，⌘V 会贴进文件名而不是图片，这种要用拖入或「添加图片」。
+- macOS 上 ⌘V 粘贴图片是否同样触发 `paste_other`；拖入（`on_drop`）在编辑区上是否收得到；`choose file` 对话框能否弹到前台。
+- Mac 上的 `hc` 支不支持 `read`、`keys`、`put` 子命令。不支持的话，发给 Claude Code 时会报「读不到终端屏幕」并拒发。

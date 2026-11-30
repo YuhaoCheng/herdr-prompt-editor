@@ -1,6 +1,6 @@
 # Herdr Prompt Editor
 
-Herdr App 的 Warp 风格 Prompt 编辑器 mod：⌘⇧E 打开原生多行编辑器，写好后用 ⌘↩ 发给打开时锁定的那个 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。还有模板（`{{提示}}` 占位、Tab 跳转）、Shift+Tab 切换 Claude Code 权限模式、导入终端里打了一半的 Prompt、发送记录与历史。
+Herdr App 的 Warp 风格 Prompt 编辑器 mod：⌘⇧E 打开原生多行编辑器，写好后用 ⌘↩ 发给打开时锁定的那个 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。还有图片（粘贴、拖入或选文件，发送时传到 Agent 那台机器）、模板（`{{提示}}` 占位、Tab 跳转）、Shift+Tab 切换 Claude Code 权限模式、导入终端里打了一半的 Prompt、发送记录与历史。
 
 ![Prompt Editor](preview.png)
 
