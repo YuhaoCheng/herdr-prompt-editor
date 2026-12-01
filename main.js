@@ -1,6 +1,6 @@
 /**
  * Herdr Prompt Editor
- * Version: 0.5.2
+ * Version: 1.0.0
  * Created by: Cheng Rovio
  */
 // Prompt 编辑器：⌘⇧E 打开，⌘↩ 发给打开时锁定的那个 Agent，Enter 换行，Esc 关闭（保留草稿）。

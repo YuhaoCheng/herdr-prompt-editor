@@ -1,13 +1,13 @@
 # prompt-editor 兼容性记录
 
-本文件记录 v0.5.0 依赖的接口，以及每一项在本机实测的结果，日期 2026-11-18。
+本文件记录 Herdr 接口的 Linux 沙箱测试、后续 Claude Code 行为验证，以及 macOS 上的用户报告和待验证项。初始实测日期为 2026-11-18。
 
 **测试版本**：
 - 主测：Herdr App 0.1.16，跑在 Linux 沙箱里（Xvfb + lavapipe），herdr-core / `hc` 0.1.21。
 - 兼容：Herdr App 0.1.11，跑了 `herdr-app check` 和冒烟测试。
 - 远程 Agent：用 `hc machine add --via` 模拟的机器 `lab`。
 
-用户日常用的是 Mac 上的 Herdr App。macOS 才有的行为单独列在文末，均未在真机上验证。
+macOS 的实测范围见文末。
 
 ## 已实测的接口
 
@@ -42,7 +42,7 @@
 | 底部 Composer | `run("pane.split", {direction:"down", pane, mod, props})` | ✅ | ✅（命令存在） | 在目标 pane 下方真正嵌入一个 mod pane，不是模拟出来的浮动面板。<br>props 原样保存，Herdr 不注入 pane id。<br>新 pane 自动获得 pane 焦点，但编辑器要延迟一下再 `focus()` 才能接收键盘。<br>**分割比例固定 50/50，没有接口能设置**，用户可以拖动分隔线。 |
 | 关闭底部面板 | `run("pane.close", {pane})` | ✅ | ✅ | 会触发 `close()`。 |
 | mod pane 的参数 | `init(props, cx)` 的第一个参数 | ❌ 不可靠 | — | mod pane 的 `init` 拿不到 props，要用 `props()` 读。 |
-| 键盘焦点 | `EditorState.focus()` + `on("focus"/"blur")` | ✅ | 无 `focus()` | 以下几种情况焦点都不会自动回到编辑器：<br>新 split 出来的 pane；<br>从 Composer 切回浮窗，Herdr 关掉 pane 后焦点落到终端；<br>切走 space 再切回来，pane 是焦点但编辑器不是，而且没有 focus 命令，隐藏期间也不渲染。<br>对策：打开后延迟 150ms 再聚焦一次；渲染时如果 pane 是焦点、但编辑器和搜索框都没有焦点，就把键盘交回编辑器。 |
+| 键盘焦点 | `EditorState.focus()` | ✅ | 无 `focus()` | 以下几种情况焦点都不会自动回到编辑器：<br>新 split 出来的 pane；<br>从 Composer 切回浮窗，Herdr 关掉 pane 后焦点落到终端；<br>切走 space 再切回来，pane 是焦点但编辑器不是，而且没有 focus 命令，隐藏期间也不渲染。<br>对策：打开后延迟 150ms 再聚焦一次；渲染时如果 pane 是焦点，且历史和模板面板都未打开，就把键盘交回编辑器。 |
 | 浮窗 Esc | `kind:"window"` 的 overlay | ✅ | ✅ | Esc 交给 mod 处理。<br>组词时按 Esc 只取消组词，不会关窗。 |
 | 检测是否在 check 中 | `checking()` | ✅ | ❌ | 不使用；改为 init 里不写文件、不调用 hc。 |
 
@@ -92,7 +92,7 @@
 
 ## 已知限制
 
-- **对话框里换选项**：`hc get` + 读屏确认选中了可打字的那一项之后到 `hc send --force` 打字之前，用户在终端里换了选项，文字会打进别的选项（回车可能直接批准 plan）。这段窗口是毫秒级，没有原子条件能防住。
+- **对话框里换选项**：`hc get` + 读屏确认选中了可打字的那一项之后到 `hc send --force` 打字之前，用户在终端里换了选项，文字会打进别的选项（回车可能直接批准 plan）。最终检查和发送之间没有原子条件，发送前应保持终端选项不变。
 - **身份校验不是原子的**：
   - `hc get` 和 `hc send` 之间存在竞态。
   - 只有 idle 和 working 两种状态能用 `--if` 在 core 里原子复核；done 和 error 状态下有几毫秒的窗口。
@@ -103,7 +103,11 @@
 - **底部面板高度**：只能拖分隔线调整，下次打开会恢复 50/50。
 - **同一个 Agent 不开两个编辑器**：Composer 开着时按 ⌘⇧E 会聚焦它，不再开浮窗。<br>判断依据是本模块里 Composer 自己登记的目标；`panes()` 不暴露 props，所以热更新后由 Composer 重新登记。
 
-## macOS 未验证
+## macOS 用户报告
+
+- 有的截图工具会将本机图片文件路径放入剪贴板，表现为 ⌘V 粘贴出路径文字。从 v0.5.1 起，编辑器会尝试将单独粘贴的本机图片路径转换为图片。
+
+## macOS 待验证
 
 - `cmd-enter` 绑定在 macOS 上就是 ⌘↩；Linux 上测的是对应的 `ctrl-enter`。
 - 用 macOS 输入法组词时 `change` 是否同样不触发，决定了组词保护在 Mac 上是否生效。
@@ -112,7 +116,6 @@
 - Mac 上 Claude Code 的灰色建议显示时，终端光标是不是同样停在行首（列 2）。不是的话：建议又会被导入；或者发送时被当成删不掉的真文字而拒发。
 - ⌘T、Shift+Tab 在 Mac 上会不会和 Herdr 或系统快捷键冲突。沙箱里 Herdr 的默认快捷键没有 ⌘T（新建 tab 是 ctrl-shift-t）。
 - Mac 输入法组词时按 Tab，组词保护（`value()` 和最后一次 change 不一致）是否同样有效。
-- macOS 上有的截图工具往剪贴板里放的是图片文件的路径（用户实测：`/private/tmp/.tempData_V2/.new_Clipboard/Clipboard_Screenshot_….png`），⌘V 贴进来的是文字，不触发 `paste_other`。v0.5.1 起按「一次贴进来的只是图片路径」识别。
 - macOS 上读剪贴板图片（`osascript` 的 `the clipboard as «class PNGf»`）：截图、浏览器「复制图片」应该都行；Finder 里复制的图片文件，剪贴板里同时有文件名文字，⌘V 会贴进文件名而不是图片，这种要用拖入或「添加图片」。
 - macOS 上 ⌘V 粘贴图片是否同样触发 `paste_other`；拖入（`on_drop`）在编辑区上是否收得到；`choose file` 对话框能否弹到前台。
 - Mac 上的 `hc` 支不支持 `read`、`keys`、`put` 子命令。不支持的话，发给 Claude Code 时会报「读不到终端屏幕」并拒发。

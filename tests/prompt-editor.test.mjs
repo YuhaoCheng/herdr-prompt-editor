@@ -703,7 +703,7 @@ test("署名：main.js 文件头和 RECIPE.md 的创建人、版本一致", () =
   const creator = head.match(/Created by: (.+)/)?.[1].trim();
   const version = head.match(/Version: (\S+)/)?.[1];
   assert.equal(creator, "Cheng Rovio");
-  assert.equal(version, "0.5.2");
+  assert.equal(version, "1.0.0");
   assert.match(recipe, new RegExp(`\\*\\*Created by:\\*\\* ${creator}\\s*$`, "m"));
   assert.match(recipe, new RegExp(`\\*\\*Version:\\*\\* ${version.replaceAll(".", "\\.")}\\s*$`, "m"));
   assert.match(read("CHANGELOG.md"), new RegExp(`## ${version.replaceAll(".", "\\.")}`));

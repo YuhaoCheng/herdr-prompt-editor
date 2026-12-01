@@ -1,6 +1,6 @@
 # <img src="icon.png" alt="图标" width="40" align="absmiddle"> Herdr Prompt Editor
 
-Herdr App 的 Warp 风格 Prompt 编辑器 mod。在原生多行编辑器里写好 Prompt，按 ⌘↩ 发给打开时锁定的那个 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。
+Herdr App 的 Warp 风格 Prompt 编辑器 mod。在原生多行编辑器里写好 Prompt，按 ⌘↩ 发给打开编辑器时锁定的 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。
 
 ![Prompt Editor：正文里的 [图片 #1] 对应上方的缩略图](preview.png)
 
@@ -8,12 +8,12 @@ Herdr App 的 Warp 风格 Prompt 编辑器 mod。在原生多行编辑器里写�
 
 - **多行编辑**：⌘⇧E 打开，Enter 换行，⌘↩ 发送，Esc 关闭并保留草稿。中文输入法、撤销、按词移动都能用；输入法组词时按 ⌘↩ 不会误发。
 - **两种模式**：浮动窗口，或停靠在目标 pane 下方的 Composer，来回切换时草稿和目标都不变。
-- **锁定目标、校验后再发**：打开时锁定当前 Agent。发送前核对它还是同一个进程、没在等你确认（plan 审批框和提问框里选中了可打字的那一项除外），没有退回 shell。不对就拒发，避免发错会话，也避免把 Prompt 当命令执行。
-- **发送结果可追溯**：发送记录先写盘。结果拿不准时标「待确认」，由你选「已收到 / 重发 / 不发了」，绝不自动重发。
+- **锁定目标、校验后再发**：打开时锁定当前 Agent。发送前核对它还是同一个进程，并检查终端状态。Claude Code 的 plan 审批框和提问框仅在选中可输入文字的选项时允许发送。
+- **发送结果可追溯**：发送记录先写盘。结果拿不准时标「待确认」，由你选「已收到 / 没收到，重发 / 不发了」。编辑器不会自动重发。
 - **图片**：⌘V 粘贴截图（剪贴板里是图片文件路径也认）、把图片文件拖进来，或点「添加图片」选文件。图片在正文里显示成 `[图片 #N]`，编辑区上方有缩略图。发送时自动传到 Agent 所在的机器，Claude Code 能直接看图。
 - **模板**：⌘T 打开模板面板，可以搜索、插入、保存。模板里用 `{{提示}}` 标出要填的地方，插入后按 Tab 依次跳过去。
-- **接管终端里打了一半的字**（Claude Code）：打开时把终端输入框里没发完的字带进编辑器，发送前把终端里那段清掉，只发编辑器里的内容。Claude 显示的灰色输入建议不会被误导入，也不会挡住发送。
-- **Shift+Tab 切换权限模式**（Claude Code）：标题栏显示当前模式（auto / manual / accept edits / plan），在编辑器里按 Shift+Tab 就能切换，不用回到终端。
+- **接管终端里打了一半的字**（Claude Code）：打开时尝试导入终端输入框里的草稿，发送前清空能识别的输入框。编辑器会尝试区分草稿和灰色输入建议，无法判断时会请你选择是否导入。
+- **Shift+Tab 切换权限模式**（Claude Code）：标题栏显示当前模式（auto / manual / accept edits / plan），Claude Code 空闲且终端显示常规输入框和模式行时，按 Shift+Tab 即可切换。
 - **草稿与历史**：每个终端一份草稿，关窗、重启 Herdr 后都在。可以开启本机历史，搜索、载入、复制、清空。
 
 ## 安装
@@ -25,9 +25,13 @@ git clone https://github.com/YuhaoCheng/herdr-prompt-editor ~/herdr-prompt-edito
 bash ~/herdr-prompt-editor/.claude/skills/installing-herdr-prompt-editor/scripts/install.sh
 ```
 
-脚本会拷贝 mod、跑 `herdr-app check`（不通过就回滚），并把 ⌘⇧E 绑到这个编辑器。⌘⇧E 已被别的命令占用时，脚本不会改动，会告诉你原来绑的是什么；确认替换再加 `--force` 重跑。详见 [RECIPE.md](RECIPE.md) 和安装 skill 的 [SKILL.md](.claude/skills/installing-herdr-prompt-editor/SKILL.md)。
+脚本会拷贝 mod、跑 `herdr-app check`（不通过就回滚），并把 ⌘⇧E 绑到这个编辑器。⌘⇧E 已被别的命令占用时，脚本会装好 mod，保留 `keys.json`，并列出原绑定。确认替换后，加 `--force` 重跑。详见 [RECIPE.md](RECIPE.md) 和安装 skill 的 [SKILL.md](.claude/skills/installing-herdr-prompt-editor/SKILL.md)。
 
 ## 最近更新
+
+### 1.0.0 — 2026-12-01
+
+- 统一安装、发送和兼容性说明，明确不同场景下的操作和限制。
 
 ### 0.5.2 — 2026-12-01
 - 修复：Claude Code 弹出 plan 审批框或提问框时发不出去。现在在终端里选中「Tell Claude what to change」或「Type something.」后，可以用编辑器写好再发。
@@ -59,4 +63,4 @@ bash ~/herdr-prompt-editor/.claude/skills/installing-herdr-prompt-editor/scripts
 
 mod 本身只有 `main.js` 和 `mod.json` 两个文件。
 
-Created by Cheng Rovio. 图标 `icon.png` 由 ChatGPT 生成。
+作者 Cheng Rovio。图标 `icon.png` 由 ChatGPT 生成。
