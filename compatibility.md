@@ -76,8 +76,23 @@
 - **图片路径**：`hc send` 的文字里带图片路径时，Claude Code 会把路径变成 `[Image #N]` 附件直接看图；路径后面紧跟别的字时，它改用 Read 工具读这个文件。两种都能看到图。
 - **清空后发送**：人在终端里打过字后，用 `hc keys` 清空，再 `hc send` 立即投递（0.23 秒）。对照组不清空，`hc send` 被 core 扣住；实验在 6 秒时中止，之后也没有投递。
 
+## Claude Code 的 plan 审批框和提问框（v2.1.303，Linux 沙箱实测）
+
+测试夹具是 `tests/fixtures/claude-plan-*.txt`、`claude-ask-*.txt`。
+
+- **状态**：都是 blocked。plan 审批框 `kind: permission`、`msg: approve plan`；AskUserQuestion 是 `kind: question`、`msg: answer: 问题 (选项 · 选项)`。
+- **`hc send` 不加 `--force`**：拒绝，`{"error":{"kind":"blocked","hint":"typing would answer its dialog; … or --force"}}`。
+- **选中标记**：选中的选项行以 `❯ N. ` 开头（plan 审批框前面多一个空格），其他选项是空格。
+- **可打字的那一项**：选中后打的字直接显示在选项名的位置，没打字时显示选项名本身；折行的续行缩进 5 格以上。
+  - plan 审批框：`Tell Claude what to change`，下面一行是 `shift+tab to approve with this feedback`。
+  - 提问框：`Type something.`，下面紧跟一条整行 `─` 线，线下是 `Chat about this`。
+- **清空**：`ctrl+u` / `ctrl+k` 和输入框里一样能清空这一项，清空后又显示选项名。
+- **`hc send --force`**：选中这一项时 0.27 秒投递，结果 `{"started":true,"status":"blocked",…}`。多行文字原样作为修改意见或回答送到（Claude 收到的 tool_result 里两行都在）。
+- 在终端里运行 `hc send` 时，文字会被包成 `<hc from="t…">…</hc>`；mod 从 App 发送时不在终端里，没有实测是否也包。
+
 ## 已知限制
 
+- **对话框里换选项**：`hc get` + 读屏确认选中了可打字的那一项之后到 `hc send --force` 打字之前，用户在终端里换了选项，文字会打进别的选项（回车可能直接批准 plan）。这段窗口是毫秒级，没有原子条件能防住。
 - **身份校验不是原子的**：
   - `hc get` 和 `hc send` 之间存在竞态。
   - 只有 idle 和 working 两种状态能用 `--if` 在 core 里原子复核；done 和 error 状态下有几毫秒的窗口。

@@ -703,7 +703,7 @@ test("署名：main.js 文件头和 RECIPE.md 的创建人、版本一致", () =
   const creator = head.match(/Created by: (.+)/)?.[1].trim();
   const version = head.match(/Version: (\S+)/)?.[1];
   assert.equal(creator, "Cheng Rovio");
-  assert.equal(version, "0.5.1");
+  assert.equal(version, "0.5.2");
   assert.match(recipe, new RegExp(`\\*\\*Created by:\\*\\* ${creator}\\s*$`, "m"));
   assert.match(recipe, new RegExp(`\\*\\*Version:\\*\\* ${version.replaceAll(".", "\\.")}\\s*$`, "m"));
   assert.match(read("CHANGELOG.md"), new RegExp(`## ${version.replaceAll(".", "\\.")}`));
@@ -1837,4 +1837,82 @@ test("不转换的情况：一个字一个字打出来的路径、句子里夹�
   ui.ed().type("\n/x/a.png\n说明文字"); await host.settle();   // 路径和别的字混在一起
   assert.equal(ui.ed().value(), "/x/typed.png 看 /x/in-sentence.png 这张\n/x/notes.txt\nScreenshot 1.png\n/x/a.png\n说明文字");
   assert.equal(execs("cp").length, 0);
+});
+
+// ---------- v0.5.2：plan 审批框、提问框里选中可打字的那一项时也能发 ----------
+const PLAN = { app: "claude-code", state: "blocked", kind: "permission", msg: "approve plan" };
+const ASK = { app: "claude-code", state: "blocked", kind: "question", msg: "answer: Pick a color? (Red · Blue)" };
+// 屏幕显示 st.dialog 这个截屏；按 ctrl+u 清掉打的字，换成 st.cleared 那个截屏
+function dialog(status, name, cleared) {
+  const st = core({ status, dialog: name });
+  st.read = () => ({ code: 0, stdout: JSON.stringify({ text: fixture(st.dialog) }), stderr: "" });
+  st.keys = (args) => { if (args.includes("ctrl+u") && cleared) st.dialog = cleared; return { code: 0, stdout: "{}", stderr: "" }; };
+  return st;
+}
+
+test("claudeTypeOption：真实截屏里认出选中的可打字项", async () => {
+  const { claudeTypeOption, claudeInput } = await load();
+  for (const [name, want] of [
+    ["plan-yes", null], ["plan-empty", { empty: true, lines: 1 }], ["plan-typed", { empty: false, lines: 1 }],
+    ["ask-yes", null], ["ask-chat", null], ["ask-empty", { empty: true, lines: 1 }], ["ask-typed", { empty: false, lines: 1 }], ["ask-long", { empty: false, lines: 2 }],
+    ["single", null], ["empty", null],
+  ]) assert.deepEqual(claudeTypeOption(fixture(name)), want, name);
+  for (const name of ["plan-yes", "plan-empty", "plan-typed", "ask-yes", "ask-typed", "ask-long"]) assert.equal(claudeInput(fixture(name)), null, name);   // 对话框不会被当成输入框去清空
+});
+
+for (const [name, status, screen] of [["plan 审批框", PLAN, "plan-empty"], ["提问框", ASK, "ask-empty"]]) {
+  test(`${name}里选中了可打字的那一项：用 --force 发送，不按键`, async () => {
+    const st = dialog(status, screen);
+    const ui = await mount(await load(), { overlay: "ov" });
+    ui.ed().type("第一行\n第二行");
+    host.hcCalls.length = 0;
+    await sendAndSettle(ui);
+    assert.deepEqual(host.hcCalls.map((a) => a[0]), ["get", "read", "get", "read", "send"]);   // 发之前再核对一次，用户可能在终端里换了选项
+    assert.deepEqual(sends(), [["send", "--json", "--force", "--", "t6", "第一行\n第二行"]]);
+    assert.deepEqual(st.keysPressed, []);
+    assert.equal(disk().attempt.status, "started");
+  });
+}
+
+test("可打字的那一项里已经有字：先清掉再发", async () => {
+  const st = dialog(PLAN, "plan-typed", "plan-empty");
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("改一下");
+  await sendAndSettle(ui);
+  assert.deepEqual([...new Set(st.keysPressed)].sort(), ["ctrl+k", "ctrl+u"]);
+  assert.deepEqual(sends(), [["send", "--json", "--force", "--", "t6", "改一下"]]);
+  assert.match(ui.text(), /原来的内容已清掉/);
+});
+
+test("可打字的那一项清不掉：不发送，草稿保留", async () => {
+  dialog(ASK, "ask-typed");
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("keep me");
+  await sendAndSettle(ui);
+  assert.equal(sends().length, 0);
+  assert.equal(disk().attempt.status, "failed");
+  assert.equal(ui.ed().value(), "keep me");
+  assert.match(ui.text(), /没能清空/);
+});
+
+for (const [name, status, screen] of [["plan 审批框选中 Yes", PLAN, "plan-yes"], ["提问框选中 Chat about this", ASK, "ask-chat"], ["提问框选中普通选项", ASK, "ask-yes"]]) {
+  test(`${name}：不发送，不按键，提示先在终端里选到可打字的那一项`, async () => {
+    const st = dialog(status, screen);
+    const ui = await mount(await load(), { overlay: "ov" });
+    ui.ed().type("keep me");
+    await sendAndSettle(ui);
+    assert.equal(sends().length, 0);
+    assert.deepEqual(st.keysPressed, []);
+    assert.equal(ui.ed().value(), "keep me");
+    assert.match(ui.text(), /选到/);
+  });
+}
+
+test("别的 blocked（权限确认）就算屏幕上像可打字项也不发", async () => {
+  dialog({ app: "claude-code", state: "blocked", kind: "permission", msg: "approve Bash" }, "plan-empty");
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("keep me");
+  await sendAndSettle(ui);
+  assert.equal(sends().length, 0);
+  assert.match(ui.text(), /等你处理/);
 });

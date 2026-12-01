@@ -1,7 +1,7 @@
 # Prompt Editor
 
 **Created by:** Cheng Rovio
-**Version:** 0.5.1
+**Version:** 0.5.2
 **Description:** 适用于 Herdr App 的 Warp 风格 Prompt 编辑器：在原生多行编辑器里写好 Prompt，用 ⌘↩ 发给打开时锁定的那个 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。
 
 ![Prompt Editor](preview.png)
@@ -75,7 +75,7 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
   - working：直接发，用 `hc send --if working` 让 Agent 排队。
   - idle：用 `--if idle` 发。
   - done：不带条件发。
-  - blocked：拒发，提示先去终端处理。
+  - blocked：拒发，提示先去终端处理。例外是 Claude Code 的 plan 审批框（status `kind: permission`、`msg: approve plan`）和提问框（`kind: question`）：读屏确认终端里选中的是可打字的那一项（「Tell Claude what to change」/「Type something.」），就把 Prompt 打进这一项。这一项里已经有字就先成对按 `ctrl+u` `ctrl+k` 清掉，然后再用 `hc get` + 读屏核对一次（还是选中这一项、而且空了），用 `hc send --force` 发。选中的是别的选项时拒发，提示先在终端里用 ↑↓ 选到那一项。
   - Prompt 以 `!` 开头：拒发。Claude Code 收到这样的粘贴会进 shell 模式，回车后直接当命令执行。
   - 终端里已经没有 Agent（退回 shell）：拒发，避免 Prompt 被当成命令执行。
 - **身份校验**：打开时记下 `created_ms + foreground.pid + app`，发送前用 `hc get` 再核对一次。进程变了就拒发，提供「重新锁定」。

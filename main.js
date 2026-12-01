@@ -1,6 +1,6 @@
 /**
  * Herdr Prompt Editor
- * Version: 0.5.1
+ * Version: 0.5.2
  * Created by: Cheng Rovio
  */
 // Prompt 编辑器：⌘⇧E 打开，⌘↩ 发给打开时锁定的那个 Agent，Enter 换行，Esc 关闭（保留草稿）。
@@ -126,6 +126,23 @@ export function claudeMode(screen) {
     if (m) return `${m[1]} ${m[2]}`;
   }
   return null;
+}
+
+// 对话框里选中的是不是可以直接打字的那一项（实测见 compatibility.md）。选中行是 "❯ N. …"（plan 审批框前面多一个空格），
+// 打的字显示在选项名的位置，折行的续行缩进 5 格以上。可打字的那一项：plan 审批框的「Tell Claude what to change」，
+// 下面跟一行 "shift+tab to approve with this feedback"；提问框的「Type something.」，下面紧跟一条整行 ─ 线。
+// 返回 { empty（还没打字）, lines（占几行） }；选中的不是这一项返回 null。
+const FEEDBACK = "shift+tab to approve with this feedback";
+const TYPE_HINTS = new Set(["Tell Claude what to change", "Type something."]);
+const OPTION = /^ ?❯ \d+\. /;
+export function claudeTypeOption(screen) {
+  const rows = String(screen ?? "").split("\n");
+  const at = rows.flatMap((l, i) => (OPTION.test(l) ? [i] : [])).at(-1) ?? -1;
+  if (at < 0) return null;
+  let end = at + 1;
+  while (/^ {5,}\S/.test(rows[end] ?? "") && !rows[end].includes(FEEDBACK)) end++;
+  if (!rows[end]?.includes(FEEDBACK) && !RULE.test(rows[end] ?? "")) return null;
+  return { empty: end === at + 1 && TYPE_HINTS.has(rows[at].replace(OPTION, "").trimEnd()), lines: end - at };
 }
 
 // 模板里用 {{提示}} 或 {{}} 标出要填的地方，不跨行。偏移是 UTF-16，和编辑器的 selected_range 一致。
@@ -354,11 +371,15 @@ export default class PromptEditor extends View {
 
   // 读目标终端当前屏幕里的 Claude Code 输入框（认不出返回 null），顺便刷新标题栏显示的模式
   async readBox() {
+    return claudeInput(await this.readScreen());
+  }
+
+  async readScreen() {
     const r = await hc(["read", "--json", "--lines", "0", "--", this.target.address]);
     if (r.code !== 0) throw new Error(hcError(r)?.message ?? (r.stderr.trim() || `hc 退出码 ${r.code}`));
     const screen = JSON.parse(r.stdout).text;
     this.agentMode = claudeMode(screen);
-    return claudeInput(screen);
+    return screen;
   }
 
   // 打开时读一次屏：标题栏显示 Claude Code 当前的模式；新打开的（不是热更新、切换模式）再把终端输入框里打了一半的那段带进来：
@@ -452,6 +473,18 @@ export default class PromptEditor extends View {
       cleared = true;
     }
     throw fail("终端输入框没能清空");
+  }
+
+  // 对话框里可打字的那一项已经有字：同样按 ctrl+u / ctrl+k 清掉（实测能清空）。清干净没有，由发送前的再次核对确认。
+  async clearOption(option, live, cx) {
+    if (option.empty) return false;
+    const fail = (why) => definite(`清空对话框里那一项失败：${why}，没有发送。草稿已保留。`);
+    const keys = Array.from({ length: 2 * option.lines + 2 }, () => ["ctrl+u", "ctrl+k"]).flat();
+    const r = await hc(["keys", "--json", "--", this.target.address, ...keys]).catch((e) => { throw fail(e.message ?? e); });
+    if (!live()) throw new Error("stale");
+    if (r.code !== 0) throw fail(hcError(r)?.message ?? r.stderr.trim());
+    await cx.sleep(150);   // 等屏幕刷新
+    return "cleared";
   }
 
   // 在光标处插入 [图片 #N]，登记 N → 本地副本，和草稿一起存
@@ -880,13 +913,17 @@ export default class PromptEditor extends View {
           landed[n] = /\s/.test(p) ? `"${p}"` : p;
         }
         const text = prompt.replace(IMG, (m, n) => landed[n] ?? m);
-        const cleared = this.target.app === "claude-code" ? await this.clearBox(live, cx) : false;
+        // 选中的是对话框里可打字的那一项：清的是这一项，不是平常的输入框
+        const dialog = Boolean(check.option);
+        const cleared = dialog ? await this.clearOption(check.option, live, cx) : this.target.app === "claude-code" ? await this.clearBox(live, cx) : false;
         if (!live()) return;
-        // 传图、清空都可能花几秒（Agent 在输出时 hc keys 要等安静），发之前再核对一次，--if 用新状态
-        if (cleared || Object.keys(landed).length) {
+        // 传图、清空都可能花几秒（Agent 在输出时 hc keys 要等安静），对话框里的选项用户随时可能换掉：发之前再核对一次，--if 用新状态
+        if (cleared || Object.keys(landed).length || dialog) {
           a.cleared = cleared === "cleared";
           check = await this.check();
           if (!live()) return;
+          if (Boolean(check.option) !== dialog) throw definite("终端里的对话框刚刚出现或关掉了，没有发送。草稿已保留。");
+          if (dialog && !check.option.empty) throw definite("对话框里那一项没能清空，没有发送。草稿已保留。");
         }
         // 到这里才记下实际要发的文本：之前失败的话，记录里还是带 [图片 #N] 的原文，「恢复到编辑器」能拿回标记
         set("sending", { beforeTurn: check.turn, prompt: text });
@@ -895,6 +932,8 @@ export default class PromptEditor extends View {
         const args = ["send", "--json"];
         // idle/working 时让 core 在打字那一刻再核对一次状态；done/error 没有对应的原子条件。
         if (check.state === "idle" || check.state === "working") args.push("--if", check.state);
+        // core 默认不往 blocked 的程序里打字（会答掉它的对话框）；这里要的正是把文字打进选中的那一项
+        if (dialog) args.push("--force");
         let r;
         typed = true;
         try { r = await hc([...args, "--", address, text]); }
@@ -955,7 +994,14 @@ export default class PromptEditor extends View {
     if (["created", "pid"].some((k) => fp?.[k] != null && now[k] != null && fp[k] !== now[k])) {
       throw definite(`${address} 里的 ${name} 重启过（进程变了），为免发给另一个会话，没有发送。确认没问题就点「重新锁定」。`, "identity");
     }
-    if (t.status.state === "blocked") throw definite(`${name} 正在等你处理（${t.status.msg ?? t.status.kind ?? "权限或提问"}），先在终端里处理完再发。`);
+    if (t.status.state === "blocked") {
+      // plan 审批框、提问框：终端里选中了可以打字的那一项，就把 Prompt 打进这一项；别的对话框照旧不发
+      const dialog = app === "claude-code" && (t.status.kind === "question" || t.status.msg === "approve plan");
+      const option = dialog ? claudeTypeOption(await this.readScreen()) : null;
+      if (option) return { state: t.status.state, turn: t.turn ?? null, option };
+      throw definite(dialog ? `${name} 在等你回答终端里的对话框：先在终端里用 ↑↓ 选到「Tell Claude what to change」或「Type something.」那一项，再发送。草稿已保留。`
+        : `${name} 正在等你处理（${t.status.msg ?? t.status.kind ?? "权限或提问"}），先在终端里处理完再发。`);
+    }
     return { state: t.status.state, turn: t.turn ?? null };
   }
 

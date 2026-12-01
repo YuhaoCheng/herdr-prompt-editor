@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2 — 2026-12-01
+
+### Fixed
+- Claude Code 弹出 plan 审批框或 AskUserQuestion 提问框时，Agent 是 blocked 状态，编辑器一律拒发，没法用它写「Tell Claude what to change」的修改意见或「Type something.」的回答。现在终端里选中的是这两项时可以发：先清掉这一项里已经打的字，再用 `hc send --force` 打进去并回车，多行原样送达。选中的是别的选项（如「1. Yes…」）时拒发，提示先在终端里用 ↑↓ 选到那一项，不替你按方向键；其他 blocked（权限确认等）照旧拒发。
+
 ## 0.5.1 — 2026-11-30
 
 ### Fixed
