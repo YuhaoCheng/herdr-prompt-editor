@@ -1,13 +1,14 @@
 /**
  * Herdr Prompt Editor
- * Version: 1.0.0
+ * Version: 1.1.0
  * Created by: Cheng Rovio
  */
 // Prompt 编辑器：⌘⇧E 打开，⌘↩ 发给打开时锁定的那个 Agent，Enter 换行，Esc 关闭（保留草稿）。
 // 草稿和发送记录按终端地址存在 data/prompt-editor/v2/<地址>.json（writeTextFile 原子写），各个 copy 共用。
 // 发送顺序：记录写盘 → hc get 校验身份 → 写 sending → hc send。结果拿不准一律「待确认」，绝不自动重发。
 // 参数用数组交给 hc，不经过 shell。接口实测见同目录 compatibility.md。
-// 模板存在 _settings.json，⌘T 打开；正文里有 {{…}} 时 Tab 跳到下一个；目标是 Claude Code 时 Shift+Tab 替用户在终端里按一下，切换权限模式。
+// 读输入框、读模式按 app 查 SCREENS 表：claude-code、codex 各一套解析。
+// 模板存在 _settings.json，⌘T 打开；正文里有 {{…}} 时 Tab 跳到下一个；目标 Agent 认识模式时（Claude Code、Codex）Shift+Tab 替用户在终端里按一下，切换模式。
 // 图片（粘贴、拖入、选文件）先拷到 data/prompt-editor/images/，正文里记成 [图片 #N]；发送时用 hc put 传到 Agent 那台机器，标记换成落地路径。
 
 import { View, div, image } from "gpui-kit";
@@ -51,11 +52,27 @@ function cellWidth(ch) {
 const cells = (s) => [...s].reduce((n, ch) => n + cellWidth(ch), 0);
 const wide = (ch) => ch !== undefined && cellWidth(ch) === 2;
 const PASTED = /\[(?:Pasted text|Image) #\d+[^\]]*\]/;
+// Codex 大段粘贴折叠成 "[Pasted Content N chars]"（从二进制里的文案推的，没实测到屏幕上的样子）
+const CODEX_PASTED = /\[Pasted Content \d+ chars?\]/;
 const RULE = /^─+(?: [^─]+ ─+)?$/;
+
+// 输入框的续行接回去（实测见 compatibility.md）：屏幕上分不清软折行和真换行，
+// 上一行放不下下一行的第一个词（连同词前的空格）就当软折行；中文从宽字符断开处不补空格。
+// rows 是输入框的行，第一行已去掉前缀（first 是它剩下的正文），width 是内容宽度（格）。
+function joinRows(rows, first, width) {
+  let text = first;
+  for (let i = 1; i < rows.length; i++) {
+    const next = rows[i].slice(2), prev = rows[i - 1], ch = [...next][0];
+    const word = wide(ch) ? ch : /^[^\s]*/.exec(next)[0];
+    const joined = !wide(ch) && !wide([...prev].at(-1));
+    const soft = next !== "" && next[0] !== " " && cells(prev) + (joined ? 1 : 0) + cells(word) > width;
+    text += soft ? (joined ? " " : "") + next : "\n" + next;
+  }
+  return text;
+}
 
 // 从 `hc read` 的屏幕文本里认出 Claude Code 的输入框（实测见 compatibility.md）：
 // 最后两条整行 ─ 线之间（起过名字的会话，上面那条线右边带「 会话名 ─」），首行以 "❯ "（shell 模式 "! "）开头，续行缩进 2 格，空行是 ""。
-// 屏幕上分不清软折行和真换行：上一行放不下下一行的第一个词，就当软折行接回去。
 // 返回 { text, collapsed（有折叠的粘贴，取不出来）, lines（可见行数）, shell（shell 模式） }；认不出返回 null。
 export function claudeInput(screen) {
   const rows = String(screen ?? "").split("\n");
@@ -66,14 +83,7 @@ export function claudeInput(screen) {
   const head = /^([❯!]) /.exec(box[0] ?? "");
   if (!head || box.slice(1).some((l) => l !== "" && !l.startsWith("  "))) return null;
   const width = cells(rows[bottom]) - 2;
-  let text = box[0].slice(2);
-  for (let i = 1; i < box.length; i++) {
-    const next = box[i].slice(2), prev = box[i - 1], first = [...next][0];
-    const word = wide(first) ? first : /^[^\s]*/.exec(next)[0];
-    const joined = !wide(first) && !wide([...prev].at(-1));
-    const soft = next !== "" && next[0] !== " " && cells(prev) + (joined ? 1 : 0) + cells(word) > width;
-    text += soft ? (joined ? " " : "") + next : "\n" + next;
-  }
+  let text = joinRows(box, box[0].slice(2), width);
   const collapsed = PASTED.test(text);
   if (collapsed) text = text.split("\n").map((l) => (PASTED.test(l) ? l.replace(new RegExp(` *${PASTED.source} *`, "g"), " ").trim() : l)).join("\n");
   return { text: (head[1] === "!" ? "!" : "") + text, collapsed, lines: box.length, shell: head[1] === "!" };
@@ -144,6 +154,49 @@ export function claudeTypeOption(screen) {
   if (!rows[end]?.includes(FEEDBACK) && !RULE.test(rows[end] ?? "")) return null;
   return { empty: end === at + 1 && TYPE_HINTS.has(rows[at].replace(OPTION, "").trimEnd()), lines: end - at };
 }
+
+// ---------- Codex（v0.172.0，Linux 沙箱实测，见 compatibility.md） ----------
+// 输入框没有 ─ 线。状态区固定是两行：模型行 "  GPT-6.2-Sol default · ~/agent-home"（带回合标题时后面接 " · …"），
+// 和它下面补白到行宽的提示行 "  ← for agents · ? for shortcuts"；Plan 模式 / 工作中的状态跟在提示行右边。
+// 空框显示灰色占位 "› Ask Codex to do anything"，屏幕上和真打的一样；但这时提示行还在，一打字提示行就被顶掉。
+// 续行缩进 2 格，空行是 ""；内容宽度 = 屏幕最宽一行 - 2（实测 200 列时内容 197 格）。
+const CODEX_PLACEHOLDER = "Ask Codex to do anything";
+// --lines 0 只读当前屏幕，行尾补白到终端宽度
+const screenWidth = (rows) => Math.max(0, ...rows.map(cells));
+const CODEX_MODEL = /^ {2}(?!←)\S.* · /;   // 提示行以 "←" 开头，不算模型行
+const CODEX_FOOT = /for agents|for shortcuts|esc to interrupt|esc again to edit|Plan mode \(shift\+tab to cycle\)|⚠ \d+ warning/;
+
+// 认出 Codex 的输入框；认不出（审批框、提问框、补全菜单把状态区顶掉了）返回 null，返回值和 claudeInput 同形。
+// 从下往上跳过空行和提示行找到模型行；模型行上面隔一个空行是输入框：往上跳过续行，第一行一定是 "› " 开头。
+export function codexInput(screen) {
+  const rows = String(screen ?? "").split("\n");
+  let at = rows.length - 1;
+  while (at >= 0 && (rows[at].trim() === "" || (CODEX_FOOT.test(rows[at]) && !CODEX_MODEL.test(rows[at])))) at--;
+  if (at < 1 || !CODEX_MODEL.test(rows[at]) || rows[at - 1] !== "") return null;   // 模型行，上面必须是空行
+  let head = at - 2;
+  while (head > 0 && (rows[head] === "" || rows[head].startsWith("  "))) head--;   // 续行（两格开头）和空行
+  if (!(rows[head] ?? "").startsWith("› ")) return null;
+  const box = rows.slice(head, at - 1);
+  while (box.at(-1) === "") box.pop();
+  const text = joinRows(box, box[0].slice(2), screenWidth(rows) - 2);
+  const empty = text === CODEX_PLACEHOLDER || /^\s*$/.test(text);   // 占位文字当空框
+  return { text: empty ? "" : text, collapsed: CODEX_PASTED.test(text), lines: box.length, shell: false };
+}
+
+// Codex 的模式：Plan 模式随时看得到（提示行右侧那一段，即使打字、工作中也在）；普通模式只有提示行还在时（空框）才看得到，
+// 打字后提示行被右侧状态顶掉，返回 null —— 不猜 default。
+export function codexMode(screen) {
+  const rows = String(screen).split("\n");
+  if (rows.slice(-2).some((l) => /Plan mode/.test(l))) return "⏸ plan mode";
+  return codexInput(screen)?.text === "" && rows.slice(-2).some((l) => /for shortcuts/.test(l)) ? "default" : null;
+}
+
+// 能读屏的 Agent：input 认输入框，mode 认模式（没有就不能 Shift+Tab），suggest：空框里会不会显示删不掉的灰色建议。
+// 不在表里的 Agent 退回 v0.2 的行为：不读屏、不按键，底部提醒终端里没发完的字会被一起提交。
+const SCREENS = {
+  "claude-code": { input: claudeInput, mode: claudeMode, suggest: true, dialog: (s) => s.kind === "question" || s.msg === "approve plan", option: claudeTypeOption },
+  codex: { input: codexInput, mode: codexMode, suggest: false },
+};
 
 // 模板里用 {{提示}} 或 {{}} 标出要填的地方，不跨行。偏移是 UTF-16，和编辑器的 selected_range 一致。
 const FIELD = /\{\{[^{}\n]*\}\}/g;
@@ -276,11 +329,11 @@ function bindKeys(cx) {
   // 编辑器自己把 secondary-enter 当「换行 + submit」。同一个 Input 上下文里后绑的优先，⌘↩ 就只触发我们的 action。
   const keys = win()?.platform === "macos" ? ["cmd-enter"] : ["cmd-enter", "ctrl-enter"];
   cx.bind_keys(keys.map((keystroke) => ({ keystroke, action: SEND, context: "PromptEditor > Input" })));
-  // Tab 只在正文里有 {{…}} 时归我们（编辑器外层的 key_context 带 pe_fields），Shift+Tab 只在目标是 Claude Code 时归我们（pe_claude）；
+  // Tab 只在正文里有 {{…}} 时归我们（编辑器外层的 key_context 带 pe_fields），Shift+Tab 只在目标 Agent 认识模式时归我们（pe_mode）；
   // 其余时候这两个键还是编辑器自己的缩进 / 反缩进。不能在 handler 里 cx.propagate() 交还：实测 action 会冒泡到 Herdr，被当成未知命令报错。
   cx.bind_keys([
     { keystroke: "tab", action: NEXT_FIELD, context: "pe_fields > Input" },
-    { keystroke: "shift-tab", action: CYCLE_MODE, context: "pe_claude > Input" },
+    { keystroke: "shift-tab", action: CYCLE_MODE, context: "pe_mode > Input" },
     ...(win()?.platform === "macos" ? ["cmd-t"] : ["cmd-t", "ctrl-t"]).map((keystroke) => ({ keystroke, action: TEMPLATES, context: "PromptEditor" })),
   ]);
 }
@@ -321,6 +374,7 @@ export default class PromptEditor extends View {
     }
     this.msg = this.target ? null : { level: "error", text: "当前焦点不是 Agent 终端：先点一下 Claude Code / Codex 所在的终端，再按快捷键打开。" };
     if (!this.target) return this.handle.focus();
+    this.scr = SCREENS[this.target.app] ?? null;
     if (!this.composer) sessionStorage.setItem("target", JSON.stringify(this.target));
     cx.spawn(async (cx) => {
       for (;;) if ((await nextCommand()) === "focus" && !this.closed) this.ed?.focus?.();
@@ -366,23 +420,23 @@ export default class PromptEditor extends View {
     this.ed.focus ? this.ed.focus() : this.handle.focus();
     // 再晚一点聚焦一次：新 split 出来的 pane 要等它拿到焦点；从 Composer 切回浮窗时，Herdr 关掉 pane 后会把焦点挪到终端上
     this.focusTask = cx.timer.after(150, () => { if (!this.closed) this.ed.focus?.(); });
-    if (this.target.app === "claude-code") cx.spawn(async (cx) => this.importBox(cx));
+    if (this.scr) cx.spawn(async (cx) => this.importBox(cx));
   }
 
-  // 读目标终端当前屏幕里的 Claude Code 输入框（认不出返回 null），顺便刷新标题栏显示的模式
+  // 读目标终端当前屏幕里的输入框（这个 Agent 不认识输入框时返回 null），顺便刷新标题栏显示的模式
   async readBox() {
-    return claudeInput(await this.readScreen());
+    return this.scr ? this.scr.input(await this.readScreen()) : null;
   }
 
   async readScreen() {
     const r = await hc(["read", "--json", "--lines", "0", "--", this.target.address]);
     if (r.code !== 0) throw new Error(hcError(r)?.message ?? (r.stderr.trim() || `hc 退出码 ${r.code}`));
     const screen = JSON.parse(r.stdout).text;
-    this.agentMode = claudeMode(screen);
+    this.agentMode = this.scr?.mode?.(screen) ?? null;
     return screen;
   }
 
-  // 打开时读一次屏：标题栏显示 Claude Code 当前的模式；新打开的（不是热更新、切换模式）再把终端输入框里打了一半的那段带进来：
+  // 打开时读一次屏：标题栏显示当前模式；新打开的（不是热更新、切换模式）再把终端输入框里打了一半的那段带进来：
   // 编辑器是空的就直接导入（可撤销），否则让用户选
   async importBox(cx) {
     let box;
@@ -392,7 +446,8 @@ export default class PromptEditor extends View {
     if (!this.fresh || !box || (!box.text && !box.collapsed)) return;
     // 框里的字可能是真打的，也可能是 Claude 灰色的输入建议（hc read 分不出颜色）。建议显示时终端光标停在框首，真打的字光标在字后面。
     // 只认单行：多行的字光标停在某一行行首也是列 2，分不出来，当作「不知道」
-    const atStart = box.text ? await this.cursorAtStart(cx).then((v) => (v && box.lines > 1 ? null : v)) : false;
+    // Codex 没有这种建议，空框的占位文字已经认掉了，不用再看光标
+    const atStart = this.scr.suggest && box.text ? await this.cursorAtStart(cx).then((v) => (v && box.lines > 1 ? null : v)) : false;
     if (this.closed) return;
     try { cx.notify(); } catch { return; }
     if (atStart) return;
@@ -450,7 +505,7 @@ export default class PromptEditor extends View {
       return box;
     };
     let box = await read();
-    if (box?.shell) throw definite("终端里的 Claude Code 在 shell 模式（输入框开头是 !），发出去会被当成命令执行，没有发送。先在终端里退出 shell 模式再发，草稿已保留。");
+    if (box?.shell) throw definite(`终端里的 ${this.target.name} 在 shell 模式（输入框开头是 !），发出去会被当成命令执行，没有发送。先在终端里退出 shell 模式再发，草稿已保留。`);
     if (!box || (!box.text && !box.collapsed)) return false;
     let cleared = false;
     for (let round = 0; round < 2; round++) {
@@ -566,7 +621,7 @@ export default class PromptEditor extends View {
     });
   }
 
-  // Shift+Tab：替用户在终端里按一下 Shift+Tab，切换 Claude Code 的权限模式。草稿不动，终端里不提交任何东西。
+  // Shift+Tab：替用户在终端里按一下 Shift+Tab，切换 Agent 的模式（Claude Code 的权限模式，Codex 的 default / plan）。草稿不动，终端里不提交任何东西。
   // 先核对还是打开时那个 Agent、屏幕上是输入框（开着菜单或对话框时 Shift+Tab 会起别的作用），再按键；切换途中多按的次数攒着，下一轮一起按。
   cycleMode(cx) {
     this.modePending = (this.modePending ?? 0) + 1;
@@ -586,7 +641,7 @@ export default class PromptEditor extends View {
           const c = await this.check();
           if (!live()) return;
           // hc keys 会先等终端安静再按：Agent 工作中，这段时间里可能弹出确认框，Shift+Tab 就按进框里了
-          if (c.state !== "idle" && c.state !== "done") throw new Error(`Claude Code 现在是 ${c.state} 状态，这时按键可能落进它随时弹出的确认框，没有切换模式。等它停下再切，或直接在终端里按 Shift+Tab。`);
+          if (c.state !== "idle" && c.state !== "done") throw new Error(`${this.target.name} 现在是 ${c.state} 状态，这时按键可能落进它随时弹出的确认框，没有切换模式。等它停下再切，或直接在终端里按 Shift+Tab。`);
           const box = await this.readBox();
           if (!live()) return;
           // 只在看得到模式行的平常输入框里按：shell 模式、菜单、对话框、补全列表里 Shift+Tab 的作用不一定是切模式
@@ -915,7 +970,7 @@ export default class PromptEditor extends View {
         const text = prompt.replace(IMG, (m, n) => landed[n] ?? m);
         // 选中的是对话框里可打字的那一项：清的是这一项，不是平常的输入框
         const dialog = Boolean(check.option);
-        const cleared = dialog ? await this.clearOption(check.option, live, cx) : this.target.app === "claude-code" ? await this.clearBox(live, cx) : false;
+        const cleared = dialog ? await this.clearOption(check.option, live, cx) : this.scr ? await this.clearBox(live, cx) : false;
         if (!live()) return;
         // 传图、清空都可能花几秒（Agent 在输出时 hc keys 要等安静），对话框里的选项用户随时可能换掉：发之前再核对一次，--if 用新状态
         if (cleared || Object.keys(landed).length || dialog) {
@@ -995,9 +1050,10 @@ export default class PromptEditor extends View {
       throw definite(`${address} 里的 ${name} 重启过（进程变了），为免发给另一个会话，没有发送。确认没问题就点「重新锁定」。`, "identity");
     }
     if (t.status.state === "blocked") {
-      // plan 审批框、提问框：终端里选中了可以打字的那一项，就把 Prompt 打进这一项；别的对话框照旧不发
-      const dialog = app === "claude-code" && (t.status.kind === "question" || t.status.msg === "approve plan");
-      const option = dialog ? claudeTypeOption(await this.readScreen()) : null;
+      // Claude Code 的 plan 审批框、提问框：终端里选中了可以打字的那一项，就把 Prompt 打进这一项；别的对话框照旧不发。
+      // Codex 的审批框和提问框实测都没有可以打字的项（选中「No, and tell Codex what to do differently」回车只是关掉框，--force 会直接答掉整个问题），照旧不发
+      const dialog = Boolean(this.scr?.dialog?.(t.status));
+      const option = dialog ? this.scr.option(await this.readScreen()) : null;
       if (option) return { state: t.status.state, turn: t.turn ?? null, option };
       throw definite(dialog ? `${name} 在等你回答终端里的对话框：先在终端里用 ↑↓ 选到「Tell Claude what to change」或「Type something.」那一项，再发送。草稿已保留。`
         : `${name} 正在等你处理（${t.status.msg ?? t.status.kind ?? "权限或提问"}），先在终端里处理完再发。`);
@@ -1202,9 +1258,9 @@ export default class PromptEditor extends View {
     const mac = win()?.platform === "macos";
     const live = this.target && agents().find((a) => a.address === this.target.address);
     const color = { ok: t.done, warn: t.blocked, error: t.ansi1, info: t.muted };
-    // 有 {{…}} 时 Tab 跳占位符，目标是 Claude Code 时 Shift+Tab 切模式；不满足时这两个键还是编辑器自己的（见 bindKeys）
+    // 有 {{…}} 时 Tab 跳占位符，目标 Agent 认识模式时 Shift+Tab 切模式；不满足时这两个键还是编辑器自己的（见 bindKeys）
     const hasFields = Boolean(this.ed?.set_selected_range) && fields(this.ed.value()).length > 0;
-    const claude = this.target?.app === "claude-code";
+    const canMode = Boolean(this.scr?.mode);
     // 正文里出现过的图片标记，各显示一张缩略图（image() 的路径相对 Herdr 的 app 目录）
     const imgs = this.data()?.images ?? {};
     const pics = this.ed ? [...new Set([...this.ed.value().matchAll(IMG)].map((m) => m[1]))].filter((n) => imgs[n]).map((n) => [n, imgs[n]]) : [];
@@ -1229,11 +1285,11 @@ export default class PromptEditor extends View {
     const footer = v_flex().flex_none().px(12).py(7).gap(4).border_t(1).border_color(t.border).text_size(12)
       .on_mouse_down("left", stop)
       .when(Boolean(this.msg), (el) => el.child(div().text_color(color[this.msg.level]).child(this.msg.text)))
-      .when(Boolean(this.target && this.target.app !== "claude-code"), (el) => el.child(div().text_color(t.dim)
+      .when(Boolean(this.target && !this.scr), (el) => el.child(div().text_color(t.dim)
         .child("这个 Agent 不支持读取终端输入框：发送前请确认终端里没有没发完的字，否则会被一起提交。")))
       .child(h_flex().gap(10).items_center()
         .child(div().flex_1().text_color(t.dim).child(["Enter 换行", `${mac ? "⌘↩" : "Ctrl+Enter"} 发送`, hasFields && "Tab 下一个 {{…}}",
-          claude && `${mac ? "⇧Tab" : "Shift+Tab"} 切换模式`, `${mac ? "⌘T" : "Ctrl+T"} 模板`, "Esc 关闭（保留草稿）"].filter(Boolean).join(" · ")))
+          canMode && `${mac ? "⇧Tab" : "Shift+Tab"} 切换模式`, `${mac ? "⌘T" : "Ctrl+T"} 模板`, "Esc 关闭（保留草稿）"].filter(Boolean).join(" · ")))
         .when(Boolean(this.ed), (el) => el.child(div().flex_none().text_color(t.dim).child(`${[...(this.ed?.value() ?? "")].length} 字`)))
         .when(!this.composer, (el) => el.child(div().id("pe-grip").flex_none().size(14).text_color(t.dim).cursor_nwse_resize()
           .on_mouse_down("left", (e, cx) => {
@@ -1260,7 +1316,7 @@ export default class PromptEditor extends View {
       .when(Boolean(this.ed && this.showTemplates), (el) => el.child(this.templatePanel(t, button)))
       .when(Boolean(this.ed && this.showHistory), (el) => el.child(this.historyPanel(t, button)))
       .child(this.ed
-        ? v_flex().id("pe-body").key_context(["PeBody", hasFields && "pe_fields", claude && "pe_claude"].filter(Boolean).join(" ")).flex_1().min_h(0).p(8).gap(6)
+        ? v_flex().id("pe-body").key_context(["PeBody", hasFields && "pe_fields", canMode && "pe_mode"].filter(Boolean).join(" ")).flex_1().min_h(0).p(8).gap(6)
           .on_mouse_down("left", stop).on_drop((e, cx) => { cx.spawn(async (cx) => this.addFiles(e.paths ?? [], cx)); })
           .when(pics.length > 0, (el) => el.child(h_flex().id("pe-images").flex_none().gap(6).children(pics.map(([n, path]) => v_flex().id(`pe-img-${n}`).flex_none().items_center()
             .child(image(path.startsWith(`${appHome()}/`) ? path.slice(appHome().length + 1) : path).h(48).w(72))

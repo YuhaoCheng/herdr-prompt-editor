@@ -90,6 +90,22 @@ macOS 的实测范围见文末。
 - **`hc send --force`**：选中这一项时 0.27 秒投递，结果 `{"started":true,"status":"blocked",…}`。多行文字原样作为修改意见或回答送到（Claude 收到的 tool_result 里两行都在）。
 - 在终端里运行 `hc send` 时，文字会被包成 `<hc from="t…">…</hc>`；mod 从 App 发送时不在终端里，没有实测是否也包。
 
+## Codex 输入框（v0.172.0，Linux 沙箱实测，2026-12-02）
+
+测试夹具是 `tests/fixtures/codex-*.txt`，都是临时终端里 `hc read --json --lines 0` 取到的真实屏幕（120×200 或它的尾部）。
+
+- **位置**：输入框没有 `─` 线。屏幕最下面是状态区：模型行 `  GPT-6.2-Sol default · ~/agent-home`（带回合标题时后面接 ` · Run ls -la in repo root`），
+  再下面一行补白到行宽的提示行 `  ← for agents · ? for shortcuts`。从下往上跳过空行和提示行找到模型行，上面隔一个空行是输入框。
+- **输入框**：首行 `› `（普通空格），续行缩进 2 格，空行是空串；打过的历史消息也以 `› ` 开头，所以只认模型行上面那一个块。
+- **空框**：显示灰色占位 `› Ask Codex to do anything`，`hc read` 读出来和真打的字一样。但这时提示行还在，一打字提示行就被右侧的东西顶掉：空框时按占位文字认成空，不靠光标。Codex 没有 Claude 那种灰色输入建议，不用 `terminal.select` 看光标。
+- **折行**：200 列时一行最多 197 格（连前缀一起屏幕上占 199 格），英文按词折、断点处空格吃掉，中文按字折，同 Claude。
+- **清空**：`ctrl+u` 删到行首，`ctrl+k` 删到行尾，空框里按了没事；成对按 `2×行数+2` 次，光标在开头、中间、末尾、多行中间都能清空。不用 `ctrl+c`：空框时按它会让 Codex 进「再按一次退出」。
+- **模式**：`Shift+Tab` 在 default 和 Plan 之间切换（`hc keys` 的键名是 `shift+tab`）。Plan 模式时提示行右侧多一段 `Plan mode (shift+tab to cycle)`，打字、工作中都在；default 没有单独标记，只有空框时才看得到 `? for shortcuts`。
+- **审批框**：`status` 是 `{app: "codex", kind: "permission", state: "blocked"}`，`msg` 为空。选项 3「No, and tell Codex what to do differently (esc)」回车只是关掉审批框，回不到可以打字的地方；`hc send --force` 会直接把文字当成另一轮的输入，等于答掉整个审批。不发送。
+- **提问框**（Plan 模式里的提问工具）：`kind: "question"`。选项里 `None of the above` 提示「add details in notes (tab)」，按 Tab 打开 `› Add notes`，是能打字的自由输入框，`ctrl+u` / `ctrl+k` 能清空。但 `hc send --force` 在这里不会把字送进 notes，而是直接答掉问题（实测问完 1/3 后变 2/3）。不发送。
+- **折叠粘贴**：二进制里有 `[Pasted Content N chars]` 这段文案，但没在屏幕上实测到；解析按这个格式认。
+- **shell 模式**：没实测到。以 `!` 开头的 Prompt 仍按 Claude 的规则拒发。
+
 ## 已知限制
 
 - **对话框里换选项**：`hc get` + 读屏确认选中了可打字的那一项之后到 `hc send --force` 打字之前，用户在终端里换了选项，文字会打进别的选项（回车可能直接批准 plan）。最终检查和发送之间没有原子条件，发送前应保持终端选项不变。
@@ -98,7 +114,7 @@ macOS 的实测范围见文末。
   - 只有 idle 和 working 两种状态能用 `--if` 在 core 里原子复核；done 和 error 状态下有几毫秒的窗口。
   - 指纹是 `created_ms + foreground.pid + app`，能识别「同一个终端里换了一个 Agent 进程」。但如果某个 Agent 把终端前台交给子进程，指纹会变，表现为拒绝发送，这是安全方向的误报。
 - **没有幂等 ID**：`hc send` 无法做到「恰好一次」。超时或关窗后的结果一律记为「待确认」，必须由人确认。
-- **残留输入会被一起提交（Claude Code 以外的 Agent）**：目标终端里有人没发出去的文字时，`hc send` 最多等 60 秒，然后把它和 Prompt 一起提交。Claude Code 发送前会先清空输入框；认不出输入框时（例如内容太长、首行被顶出屏幕）也会退回这种行为，这时也看不出终端是不是在 shell 模式。
+- **残留输入会被一起提交（没有任何读屏规则的 Agent）**：目标终端里有人没发出去的文字时，`hc send` 最多等 60 秒，然后把它和 Prompt 一起提交。Claude Code 发送前会先清空输入框；认不出输入框时（例如内容太长、首行被顶出屏幕）也会退回这种行为，这时也看不出终端是不是在 shell 模式。
 - **清空后才失败**：清空之后发送失败（例如核对时 Agent 已经退出），终端里那段已经删掉了。没有在编辑器里出现过的部分找不回来，Ctrl+Y 只能找回最后一次 `ctrl+u` 删掉的一段。
 - **底部面板高度**：只能拖分隔线调整，下次打开会恢复 50/50。
 - **同一个 Agent 不开两个编辑器**：Composer 开着时按 ⌘⇧E 会聚焦它，不再开浮窗。<br>判断依据是本模块里 Composer 自己登记的目标；`panes()` 不暴露 props，所以热更新后由 Composer 重新登记。

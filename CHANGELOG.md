@@ -1,5 +1,10 @@
 # 更新日志
 
+## 1.1.0 — 2026-12-02
+
+### New
+- **Codex**（v0.172.0）和 Claude Code 功能对齐：打开时导入终端输入框里打了一半的字（灰色占位 `› Ask Codex to do anything` 不算），发送前清空输入框（同样只按 `ctrl+u` / `ctrl+k`），标题栏显示 default / plan mode，按 Shift+Tab 在两者之间切换。Codex 的审批框和提问框里没有可以打字的那一项（选中「No, and tell Codex what to do differently」回车只是关掉框，`--force` 会直接答掉整个问题），照旧拒发。
+
 ## 1.0.0 — 2026-12-01
 
 ### 文档

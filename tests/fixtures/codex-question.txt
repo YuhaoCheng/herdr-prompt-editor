@@ -1,0 +1,20 @@
+  └ Read link_skills.sh
+    + Show details
+
+• Ran python3 skills/context-registry/scripts/context.py search README --project agent-home --limit 5
+  └     2026-11-30 把 agent-home 共享 skill 从 .claude/skills 移到 skills/，.claude/skills 改为指向它的软链接，新增清单 skills/README.md 与 link_skills.sh，并已链接进 5 个 agent 的用户级目录；未提交。
+    ctx-20261128-b8ec20    [done]    agent-home    agent-home 新增 README.md 并随 prompt-editor v0.3.0 一起提交
+        为 agent-home 写了根目录 README.md（用途、目录、共享 skill 一览、用法），由用户决定与 prompt-editor v0.3.0 一起提交为 a1da51b 并推送。
+    + 1 line (^t to expand)
+
+
+  Question 1/3 (3 unanswered)
+  你希望新版 README 优先帮谁找到信息？
+
+    1. 自己和 Agent（推荐）  优先方便你日常查找，也方便 Agent 从仓库根目录定位规则、技能和项目。
+    2. 第一次接触的同事      多交代仓库的用途、初次使用步骤和各入口的关系。
+  › 3. None of the above     Optionally, add details in notes (tab)
+
+  › Add notes
+
+  tab or esc to clear notes | enter to submit answer

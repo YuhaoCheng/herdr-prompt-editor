@@ -1,7 +1,7 @@
 # Prompt Editor
 
 **Created by:** Cheng Rovio
-**Version:** 1.0.0
+**Version:** 1.1.0
 **Description:** 适用于 Herdr App 的 Warp 风格 Prompt 编辑器：在原生多行编辑器里写好 Prompt，用 ⌘↩ 发给打开时锁定的那个 Claude Code、Codex 或其他报告状态的 Agent，本地和远程机器都支持。
 
 ![Prompt Editor](preview.png)
@@ -38,12 +38,13 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
   - 待确认：给出「已收到 / 没收到，重发 / 不发了 / 查看终端」，不会自动重发。
 - **历史**：第一次发送后会问要不要在本机保存历史。标题栏「历史」可以搜索、载入（⌘Z 可撤回）、复制、删除、关闭，以及清空所有 Agent 的历史。
 - **草稿**：每个终端一份，存在 `~/.config/herdr-app/data/prompt-editor/v2/`。关窗、切模式、重启 Herdr、mod 热更新后都在。
-- **终端里打了一半的内容**（只支持 Claude Code）：
+- **终端里打了一半的内容**（Claude Code、Codex）：
   - 按 ⌘⇧E 打开时，读一次终端输入框。识别出终端草稿且编辑器为空时自动导入，可点「撤销导入」。编辑器有草稿或读屏期间开始输入时，弹出卡片供选择。
   - 编辑器根据终端光标位置判断灰色输入建议，识别到建议时会跳过。如果读不到光标，或者多行文本的光标在行首，先询问是否导入。
   - 折叠的粘贴（`[Pasted text #N +M lines]`）取不出来，导入时去掉，卡片里会写明。
   - 发送前尝试清空识别到的终端输入框。若一开始就认不出输入框，发送仍可继续，终端残留内容可能一并提交。
   - 在浮窗和 Composer 之间切换不会再导入一次。
+  - Codex 的输入框没有 ─ 线，按「最后一个 `› ` 块 + 状态区」定位；空框的灰色占位文字按空框处理，也没有灰色输入建议，不用看光标。
   - 其他 Agent 不导入也不清空，底部提示行会提醒先自己清空终端输入框。
 - **模板**：
   - 标题栏「模板」或 **⌘T** 打开模板面板，焦点在搜索框：打字过滤（名称和内容都搜），↑↓ 选，Enter 插入。再按一次 ⌘T 或 Esc 收起。
@@ -58,7 +59,7 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
   - 加进来的图在光标处变成 `[图片 #N]` 标记，编辑区上方显示缩略图。删掉标记，那张图就不发。
   - 发送时每张图先传到 Agent 所在的机器（本地或远程都行），标记换成图片在那台机器上的路径。Claude Code 会把路径当成图片附件直接看，其他 Agent 能按路径读文件。
   - 图片先拷一份到 `~/.config/herdr-app/data/prompt-editor/images/`，发送成功且草稿未被改动时删除本地副本。发送失败或关窗后，本地副本和草稿会保留。
-- **切换模式**（只支持 Claude Code）：标题栏状态后面显示 Claude Code 当前的权限模式（如 `⏵⏵ auto mode`、`⏸ plan mode`）。在编辑器里按 **Shift+Tab**，等于在终端里按一下 Shift+Tab，切到下一个模式；草稿不动，终端里不提交任何东西。仅在 Agent 处于 idle 或 done 且终端显示常规输入框和模式行时切换。其他 Agent 上 Shift+Tab 还是反缩进。
+- **切换模式**（Claude Code、Codex）：标题栏状态后面显示 Claude Code 当前的权限模式（如 `⏵⏵ auto mode`、`⏸ plan mode`）。在编辑器里按 **Shift+Tab**，等于在终端里按一下 Shift+Tab，切到下一个模式；草稿不动，终端里不提交任何东西。仅在 Agent 处于 idle 或 done 且终端显示常规输入框和模式行时切换。Claude Code 的模式行、Codex 的 Plan 模式提示都在终端状态区里读；Codex 只在空框时看得到普通模式，打字后标题栏不显示模式，但不猜 default。Codex 的审批框、提问框没有可以打字的项，照旧拒发。其他 Agent 上 Shift+Tab 还是反缩进。
 
 ## 界面
 
@@ -79,7 +80,7 @@ bash .claude/skills/installing-herdr-prompt-editor/scripts/install.sh --force   
   - Prompt 以 `!` 开头：拒发。Claude Code 收到这样的粘贴会进 shell 模式，回车后直接当命令执行。
   - 终端里已经没有 Agent（退回 shell）：拒发，避免 Prompt 被当成命令执行。
 - **身份校验**：打开时记下 `created_ms + foreground.pid + app`，发送前用 `hc get` 再核对一次。进程变了就拒发，提供「重新锁定」。
-- **清空终端输入框**（Claude Code）：校验通过后用 `hc read --lines 0` 读屏，输入框不空就用 `hc keys` 成对按 `ctrl+u` `ctrl+k`（每行 2 对，另加 2 对余量），再读屏确认空了，然后用 `hc get` 再核对一次 Agent 才发送；最多两轮，清不干净就不发送、草稿保留。只按这两个键，不按 Esc、Ctrl+C、Enter。终端处于 shell 模式（输入框开头是 `!`）时一个键都不按，直接拒发。若初次读屏未识别到输入框，跳过清空并继续发送。
+- **清空终端输入框**（Claude Code、Codex）：校验通过后用 `hc read --lines 0` 读屏，输入框不空就用 `hc keys` 成对按 `ctrl+u` `ctrl+k`（每行 2 对，另加 2 对余量），再读屏确认空了，然后用 `hc get` 再核对一次 Agent 才发送；最多两轮，清不干净就不发送、草稿保留。只按这两个键，不按 Esc、Ctrl+C、Enter。终端处于 shell 模式（输入框开头是 `!`）时一个键都不按，直接拒发。若初次读屏未识别到输入框，跳过清空并继续发送。
 - **Claude 的输入建议**：建议是空输入框里的灰字，`hc read` 读出来和真打的字一样。
   - 打开时：输入框有字，就借 Herdr 的选区看一眼终端光标（`terminal.select` 选中光标那一格，读完马上 `clear_selection`）。单行的字、光标停在行首（列 2）当作建议，不导入；光标在字后面当作真打的字，照常导入。看不到光标（终端没显示在界面上，或这个 Herdr 没有 `terminal.select`），或者多行文本的光标停在行首，就不自动导入，弹卡片问「导入 / 不要」（编辑器里已有字时「导入」是追加）。
   - 发送时：按完清空键后，框里的字和按键前一字不差，再看一眼光标。光标在行首就是建议，直接发送，`hc send` 粘贴进去时会把建议替换掉；光标在字上说明是真打的字没删掉（例如 vim 普通模式），拒发「没能清空」；看不到光标时按建议处理。

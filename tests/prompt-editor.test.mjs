@@ -703,7 +703,7 @@ test("署名：main.js 文件头和 RECIPE.md 的创建人、版本一致", () =
   const creator = head.match(/Created by: (.+)/)?.[1].trim();
   const version = head.match(/Version: (\S+)/)?.[1];
   assert.equal(creator, "Cheng Rovio");
-  assert.equal(version, "1.0.0");
+  assert.equal(version, "1.1.0");
   assert.match(recipe, new RegExp(`\\*\\*Created by:\\*\\* ${creator}\\s*$`, "m"));
   assert.match(recipe, new RegExp(`\\*\\*Version:\\*\\* ${version.replaceAll(".", "\\.")}\\s*$`, "m"));
   assert.match(read("CHANGELOG.md"), new RegExp(`## ${version.replaceAll(".", "\\.")}`));
@@ -921,6 +921,7 @@ test("连目录都列不出来：明确告诉用户没清成，不假装成功",
 // ---------- v0.3.0：导入终端输入框里打了一半的 Prompt，发送前清空它 ----------
 const fixture = (n) => readFileSync(new URL(`./fixtures/claude-${n}.txt`, import.meta.url), "utf8");
 const words = Array.from({ length: 30 }, (_, i) => `word${String(i).padStart(3, "0")}`).join(" ");
+const codexWords = Array.from({ length: 30 }, (_, i) => `word${String(i).padStart(2, "0")}x`).join(" ");   // 实测截屏里的那串
 const cjkLine = "这是一段很长的中文测试文本用来观察终端里的自动折行行为".repeat(3);
 
 test("claudeInput：真实截屏逐个解析", async () => {
@@ -1023,11 +1024,11 @@ test("输入框里有折叠的粘贴：导入时说明那部分取不出来", as
   assert.match(ui.text(), /折叠的粘贴内容取不出来/);
 });
 
-test("非 Claude Code 的 Agent：不读屏、不按键，底部提醒终端里没发完的字会被一起提交", async () => {
-  agentT6({ app: "codex" });
-  const st = core({ status: { app: "codex", state: "idle" }, box: "x" });
+test("不认识的 Agent：不读屏、不按键，底部提醒终端里没发完的字会被一起提交", async () => {
+  agentT6({ app: "opencode" });
+  const st = core({ status: { app: "opencode", state: "idle" }, box: "x" });
   const ui = await mount(await load(), { overlay: "ov" });
-  ui.ed().type("to codex");
+  ui.ed().type("to opencode");
   await sendAndSettle(ui);
   assert.deepEqual(host.hcCalls.map((a) => a[0]), ["get", "send"]);
   assert.match(ui.text(), /一起提交/);
@@ -1245,27 +1246,27 @@ test("claudeMode：从真实截屏读出 Claude Code 当前的权限模式", asy
   assert.equal(claudeMode("没有输入框"), null);
 });
 
-test("新按键：Tab 只在有占位符时生效，Shift+Tab 只对 Claude Code，⌘T 在整个编辑器里", async () => {
+test("新按键：Tab 只在有占位符时生效，Shift+Tab 只对认识模式的 Agent，⌘T 在整个编辑器里", async () => {
   const ui = await mount(await load(), { overlay: "ov" });
   const ctx = (a) => host.bindings.filter((b) => b.action === a).map((b) => [b.keystroke, b.context]).sort();
   assert.deepEqual(ctx(NEXT), [["tab", "pe_fields > Input"]]);
-  assert.deepEqual(ctx(CYCLE), [["shift-tab", "pe_claude > Input"]]);
+  assert.deepEqual(ctx(CYCLE), [["shift-tab", "pe_mode > Input"]]);
   assert.deepEqual(ctx(TPL), [["cmd-t", "PromptEditor"], ["ctrl-t", "PromptEditor"]]);
-  assert.equal(ctxOf(ui), "PeBody pe_claude");
+  assert.equal(ctxOf(ui), "PeBody pe_mode");
   ui.ed().type("修 {{文件}}");
-  assert.equal(ctxOf(ui), "PeBody pe_fields pe_claude");
+  assert.equal(ctxOf(ui), "PeBody pe_fields pe_mode");
 });
 
-test("非 Claude Code 不带 pe_claude（Shift+Tab 留给编辑器反缩进）；0.1.11 不带 pe_fields（Tab 照常缩进）", async () => {
-  agentT6({ app: "codex" });
-  core({ status: { app: "codex", state: "idle" } });
+test("不认识的 Agent 不带 pe_mode（Shift+Tab 留给编辑器反缩进）；0.1.11 不带 pe_fields（Tab 照常缩进）", async () => {
+  agentT6({ app: "opencode" });
+  core({ status: { app: "opencode", state: "idle" } });
   let ui = await mount(await load(), { overlay: "ov" });
   ui.ed().type("{{x}}");
   assert.equal(ctxOf(ui), "PeBody pe_fields");
   host.reset(); agentT6(); core(); host.legacyEditor = true;
   ui = await mount(await load(), { overlay: "ov" });
   ui.ed().type("{{x}}");
-  assert.equal(ctxOf(ui), "PeBody pe_claude");
+  assert.equal(ctxOf(ui), "PeBody pe_mode");
 });
 
 test("存模板：带名字、名字留空取第一行、同名覆盖、空内容拒绝；存在 _settings.json，换个 copy 也能用", async () => {
@@ -1309,7 +1310,7 @@ test("插入模板：空编辑器整段换成模板并选中第一个占位符�
   assert.equal(selected(ed), "{{命令}}");
   ed.type("npm test");
   assert.equal(ed.value(), "修 main.js，跑 npm test");
-  assert.equal(ctxOf(ui), "PeBody pe_claude");
+  assert.equal(ctxOf(ui), "PeBody pe_mode");
 });
 
 test("Tab：最后一个之后绕回第一个；输入法组词中不跳", async () => {
@@ -1915,4 +1916,137 @@ test("别的 blocked（权限确认）就算屏幕上像可打字项也不发", 
   await sendAndSettle(ui);
   assert.equal(sends().length, 0);
   assert.match(ui.text(), /等你处理/);
+});
+
+// ---------- Codex（v0.172.0，实测见 compatibility.md） ----------
+const codexFixture = (n) => readFileSync(new URL(`./fixtures/codex-${n}.txt`, import.meta.url), "utf8");
+const CODEX_FOOT = ["  GPT-6.2-Sol default · ~/agent-home", "  ← for agents · ? for shortcuts"];
+// 按真实的 Codex 屏幕造一份：输入框在最下面，上面留几行历史；Plan 模式和底部提示行的位置同实测
+function codexScreen(box, { plan = false, hint = true } = {}) {
+  const rows = box ? box.split("\n").map((l, i) => (i === 0 ? `› ${l}` : l === "" ? "" : `  ${l}`)) : ["› Ask Codex to do anything"];
+  const foot = [...CODEX_FOOT];
+  if (plan) foot[1] += `${" ".repeat(60)}Plan mode (shift+tab to cycle)`;
+  if (!hint) foot[1] = `${" ".repeat(199)}`;   // 打了字、工作中：提示行只剩右侧的状态，看不到 "? for shortcuts"
+  return [...Array(10).fill(""), "• Ran ls", "", ...rows, "", ...foot].join("\n");
+}
+// 打开 Codex 终端的编辑器；st 里的 box 用 codexScreen 画
+function codexCore(opts = {}) {
+  agentT6({ app: "codex" });
+  const st = core({ status: { app: "codex", state: "idle" }, ...opts });
+  st.read = () => ({ code: 0, stdout: JSON.stringify({ complete: true, how: "screen", text: codexScreen(st.box ?? "", st.plan ? { plan: true } : { hint: st.box ? false : true }) }), stderr: "" });
+  return st;
+}
+
+test("codexInput：真实截屏逐个解析", async () => {
+  const { codexInput } = await load();
+  for (const [name, text, extra] of [
+    ["empty", "", {}],                                   // 占位文字当空框
+    ["single", "hello world", {}],
+    ["multi", "hello world\nsecond line\n\n    indented", {}],
+    ["wrap", codexWords, {}],                            // 软折行接回去
+  ]) {
+    const r = codexInput(codexFixture(name));
+    assert.ok(r, name);
+    assert.equal(r.text, text, name);
+    assert.equal(r.collapsed, extra.collapsed ?? false, name);
+    assert.equal(r.shell, false, name);
+    assert.ok(r.lines >= 1, name);
+  }
+  assert.ok(codexInput(codexFixture("plan")).text.startsWith("aaaa"));
+});
+
+test("codexInput：认不出输入框时返回 null（审批框、提问框、没有提示行）", async () => {
+  const { codexInput } = await load();
+  assert.equal(codexInput(codexFixture("dialog")), null);
+  assert.equal(codexInput(codexFixture("question")), null);
+  assert.equal(codexInput("just some output\n$ "), null);
+  assert.equal(codexInput(""), null);
+  assert.equal(codexInput(codexScreen("hello", { hint: false }))?.text, "hello");   // 输入框照样认得，只是看不到模式
+});
+
+test("codexMode：Plan 模式随时看得到；普通模式只有空框时看得到，打字后不知道", async () => {
+  const { codexMode } = await load();
+  assert.equal(codexMode(codexScreen("")), "default");
+  assert.equal(codexMode(codexFixture("empty")), "⏸ plan mode");   // 截图时 Codex 刚好在 Plan 模式
+  assert.equal(codexMode(codexFixture("plan")), "⏸ plan mode");
+  assert.equal(codexMode(codexFixture("single")), null);
+  assert.equal(codexMode(codexScreen("hello", { plan: true })), "⏸ plan mode");
+  assert.equal(codexMode("没有输入框"), null);
+});
+
+test("Codex：打开时把终端输入框里打了一半的字导入，占位文字不导入，也不去看光标", async () => {
+  codexCore({ box: "half typed\nsecond" });
+  const ui = await mount(await load(), { overlay: "ov" });
+  assert.equal(ui.ed().value(), "half typed\nsecond");
+  assert.deepEqual(host.runs.filter(([n]) => n === "terminal.select"), []);   // Codex 没有灰色建议，不用读光标
+  host.reset(); codexCore({ box: "" });
+  const ui2 = await mount(await load(), { overlay: "ov" });
+  assert.equal(ui2.ed().value(), "");
+  assert.equal(ui2.has("pe-import"), false);
+});
+
+test("Codex 发送：先清空终端输入框再发，只发编辑器内容，只按 ctrl+u / ctrl+k", async () => {
+  const st = codexCore({ box: "old half\nline two" });
+  host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "editor prompt" }));
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.click("pe-import-dismiss");
+  host.hcCalls.length = 0;
+  await sendAndSettle(ui);
+  assert.deepEqual(host.hcCalls.map((a) => a[0]), ["get", "read", "keys", "read", "get", "send"]);
+  assert.deepEqual([...new Set(st.keysPressed)].sort(), ["ctrl+k", "ctrl+u"]);
+  assert.equal(sends()[0].at(-1), "editor prompt");
+  assert.equal(disk().attempt.status, "started");
+  assert.match(ui.text(), /原来的内容已清掉/);
+});
+
+test("Codex 发送：输入框本来就空（占位文字），不按键；底部不再提示「不支持读取输入框」", async () => {
+  codexCore({ box: "" });
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.ed().type("hello");
+  host.hcCalls.length = 0;
+  await sendAndSettle(ui);
+  assert.deepEqual(host.hcCalls.map((a) => a[0]), ["get", "read", "send"]);
+  assert.doesNotMatch(ui.text(), /一起提交/);
+});
+
+test("Codex 发送：清不干净就不发，草稿保留", async () => {
+  codexCore({ box: "stuck text", stuck: true });
+  host.files.set(FILE, JSON.stringify({ v: 2, address: "t6", draft: "editor prompt" }));
+  const ui = await mount(await load(), { overlay: "ov" });
+  ui.click("pe-import-dismiss");
+  await sendAndSettle(ui);
+  assert.equal(sends().length, 0);
+  assert.equal(ui.ed().value(), "editor prompt");
+  assert.match(ui.text(), /没能清空/);
+});
+
+test("Codex 的审批框、提问框：没有可打字的项，拒发、不按键，也不用 --force", async () => {
+  for (const [status, fixtureName] of [
+    [{ app: "codex", state: "blocked", kind: "permission" }, "dialog"],
+    [{ app: "codex", state: "blocked", kind: "question" }, "question"],
+  ]) {
+    host.reset(); agentT6({ app: "codex" });
+    const st = core({ status });
+    st.read = () => ({ code: 0, stdout: JSON.stringify({ text: codexFixture(fixtureName) }), stderr: "" });
+    const ui = await mount(await load(), { overlay: "ov" });
+    ui.ed().type("keep me");
+    await sendAndSettle(ui);
+    assert.equal(sends().length, 0);
+    assert.deepEqual(st.keysPressed, []);
+    assert.match(ui.text(), /等你处理/);
+  }
+});
+
+test("Codex 带 pe_mode：Shift+Tab 切模式；标题栏显示 default / plan mode", async () => {
+  const st = codexCore({ box: "" });
+  const ui = await mount(await load(), { overlay: "ov" });
+  assert.equal(ctxOf(ui), "PeBody pe_mode");
+  assert.match(ui.text(), /default/);
+  await act(ui, CYCLE);
+  await host.settle();
+  assert.deepEqual(st.keysPressed, ["shift+tab"]);
+  st.plan = true;
+  await act(ui, CYCLE);
+  await host.settle();
+  assert.match(ui.text(), /plan mode/);
 });

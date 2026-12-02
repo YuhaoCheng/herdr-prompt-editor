@@ -5,7 +5,7 @@ description: 在 Mac 上安装、更新或重装 Herdr App 的 prompt-editor mod
 
 # 安装 Herdr Prompt Editor
 
-mod 的源码、文档和 node 测试在仓库 https://github.com/YuhaoCheng/herdr-prompt-editor。当前版本为 **v1.0.0**，见 `main.js` 文件头的 `Version:`。功能、用法和实现说明见仓库里的 `RECIPE.md`，版本变化见 `CHANGELOG.md`，依赖的 Herdr 接口实测见 `compatibility.md`。本 skill 只负责安装。
+mod 的源码、文档和 node 测试在仓库 https://github.com/YuhaoCheng/herdr-prompt-editor。当前版本为 **v1.1.0**，见 `main.js` 文件头的 `Version:`。功能、用法和实现说明见仓库里的 `RECIPE.md`，版本变化见 `CHANGELOG.md`，依赖的 Herdr 接口实测见 `compatibility.md`。本 skill 只负责安装。
 
 本 skill 有两份，内容相同，改了要两边同步：
 - 仓库里的 `.claude/skills/installing-herdr-prompt-editor/`：在仓库里运行时直接装所在仓库的 mod。
@@ -63,13 +63,13 @@ PROMPT_EDITOR_SRC=$L/mod bash $L/scripts/install.sh; echo "exit=$?"
   - 标题栏「停靠到底部」把编辑器变成 Agent 下方的面板，「改为浮窗」变回来；⌘⇧E 沿用上次的模式。
   - 发送结果显示在编辑器上方。出现「待确认」时要先看一眼终端，再选「已收到 / 没收到，重发 / 不发了」，不会自动重发。
   - 第一次发送后会询问是否在本机保存历史。开启后，可在标题栏「历史」中搜索、载入、删除或清空记录。
-  - 打开编辑器时会尝试导入 Claude Code 终端草稿。已有编辑器草稿，或无法判断终端内容是不是灰色输入建议时，会先询问。发送前会尝试清空识别到的输入框。
+  - 打开编辑器时会尝试导入 Claude Code / Codex 终端草稿。已有编辑器草稿，或无法判断终端内容是不是 Claude 的灰色输入建议时，会先询问。发送前会尝试清空识别到的输入框。
   - 模板：标题栏「模板」或 ⌘T 打开，可以搜索、插入、把当前内容存为模板。模板里用 `{{提示}}` 标出要填的地方，插入后按 Tab 依次跳过去。
-  - 在编辑器里按 Shift+Tab 切换 Claude Code 的权限模式（auto / manual / accept edits / plan），标题栏显示当前模式。
+  - 在编辑器里按 Shift+Tab 切换模式（Claude Code 的 auto / manual / accept edits / plan，Codex 的 default / plan），标题栏显示当前模式。
   - 图片：⌘V 粘贴截图或复制的图片、把图片文件拖进编辑区，或点标题栏「添加图片」选文件。图片在正文里显示成 `[图片 #N]`，发送时会传到 Agent 那台机器。
   - Claude Code 弹出 plan 审批框或提问框时，先在终端里选中「Tell Claude what to change」或「Type something.」，再用编辑器发送。
 - **快捷键更新**：keys.json 一旦被改过，以后 Herdr 版本新增的默认快捷键就不会再自动合并进来。
-- **其他 Agent（Codex 等）发送前要自己清空终端输入框**：不读也不清这些 Agent 的输入框。终端里留了没发出去的文字时，hc 最多会等 60 秒，然后把那段文字和 Prompt 一起提交。
+- **Claude Code、Codex 以外的 Agent 发送前要自己清空终端输入框**：不读也不清这些 Agent 的输入框。终端里留了没发出去的文字时，hc 最多会等 60 秒，然后把那段文字和 Prompt 一起提交。
 - **兼容性**：Linux 沙箱已验证 Claude Code 输入框读写、灰色建议识别和图片上传。macOS 用户曾报告截图工具向剪贴板写入文件路径。直接读剪贴板图片、拖入和选文件对话框仍待 Mac 实测。
 
 ## 卸载
