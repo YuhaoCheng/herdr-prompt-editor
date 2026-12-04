@@ -697,7 +697,7 @@ test("Composer 的 pane 有焦点、编辑器却没有（切走再切回来，�
 const MOD_DIR = new URL("../", import.meta.url);
 const read = (f) => readFileSync(new URL(f, MOD_DIR), "utf8");
 
-test("署名：main.js 文件头和 RECIPE.md 的创建人、版本一致", () => {
+test("署名和版本：文件头、发布资料和 Composer 展示一致", async () => {
   const head = read("main.js").split("*/")[0];
   const recipe = read("RECIPE.md");
   const creator = head.match(/Created by: (.+)/)?.[1].trim();
@@ -707,6 +707,17 @@ test("署名：main.js 文件头和 RECIPE.md 的创建人、版本一致", () =
   assert.match(recipe, new RegExp(`\\*\\*Created by:\\*\\* ${creator}\\s*$`, "m"));
   assert.match(recipe, new RegExp(`\\*\\*Version:\\*\\* ${version.replaceAll(".", "\\.")}\\s*$`, "m"));
   assert.match(read("CHANGELOG.md"), new RegExp(`## ${version.replaceAll(".", "\\.")}`));
+
+  const mod = await load();
+  const overlay = await mount(mod, { overlay: "ov" });
+  assert.equal(overlay.has("pe-version"), false);
+  await overlay.close();
+
+  const composer = await mount(mod, composerProps());
+  const [versionRow, header] = composer.tree()._kids[0]._kids;
+  assert.equal(versionRow._id, "pe-version");
+  assert.deepEqual(versionRow._kids, [`v${version}`]);
+  assert.ok(header._kids.some((child) => child._id === "pe-target"));
 });
 
 test("发布资料里没有待填占位符和联系方式", () => {

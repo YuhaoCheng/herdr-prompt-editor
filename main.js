@@ -16,6 +16,7 @@ import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-bas
 import { props, focused, agents, terminals, panes, commands, hc, exec, run, openOverlay, closeOverlay, nextCommand, theme, window as win, appHome, readTextFile, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
 
+const VERSION = "1.1.0";
 const SEND = "prompt_editor::Send";
 const NEXT_FIELD = "prompt_editor::NextField", CYCLE_MODE = "prompt_editor::CycleMode", TEMPLATES = "prompt_editor::Templates";
 const MIN_W = 420, MIN_H = 220, MAX_W = 1600, MAX_H = 1000, DEFAULT_SIZE = { w: 720, h: 360 };
@@ -1304,6 +1305,9 @@ export default class PromptEditor extends View {
     const panel = (this.composer ? v_flex().id("pe-panel").size_full().bg(t.background)
       : v_flex().id("pe-panel").w(this.size.w).h(this.size.h).flex_none().rounded(10).border_1().border_color(t.border).shadow_lg().bg(t.popover))
       .overflow_hidden().text_color(t.foreground)
+      .when(this.composer, (el) => el.child(h_flex().id("pe-version").h(20).flex_none().px(12).items_center().justify_end()
+        .text_size(11).text_color(t.muted)
+        .child(`v${VERSION}`)))
       .child(header)
       .when(Boolean(card), (el) => el.child(card))
       .when(Boolean(importCard), (el) => el.child(importCard))
